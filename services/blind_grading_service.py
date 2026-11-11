@@ -181,15 +181,24 @@ def mask_key(key: str) -> str:
 def endpoint_public(ep: StudyModelEndpoint) -> dict:
     """Endpoint für die Oberfläche — API-Key nur maskiert."""
     return {"id": ep.id, "name": ep.name, "api_url": ep.api_url, "model": ep.model,
-            "enabled": ep.enabled, "api_key_masked": mask_key(ep.api_key)}
+            "enabled": ep.enabled, "api_key_masked": mask_key(ep.api_key),
+            "timeout_s": ep.timeout_s, "no_think": ep.no_think}
 
 
-def endpoint_config(ep: StudyModelEndpoint, timeout: int = 300) -> dict:
-    return {"api_url": ep.api_url, "api_key": ep.api_key or "none", "model": ep.model, "timeout": timeout}
+def endpoint_config(ep: StudyModelEndpoint, timeout: Optional[int] = None) -> dict:
+    """LLM-Config für einen Endpoint. `no_think` ist kein OpenAI-Feld, sondern
+    wird in grade_item() ausgewertet (Prompt-Suffix)."""
+    return {"api_url": ep.api_url, "api_key": ep.api_key or "none", "model": ep.model,
+            "timeout": timeout or ep.timeout_s or 300, "no_think": bool(ep.no_think)}
 
 
 async def grade_item(llm, item: StudyItem, cfg: dict, prompt: Optional[str] = None) -> dict:
     """Eine Antwort von einem Modell bewerten lassen (unabhängig, ohne Vor-Feedback)."""
+    if cfg.get("no_think"):
+        # Qwen3 & Co.: "/no_think" schaltet den langen Denk-Modus ab → deutlich schneller
+        from prompts.grading_prompt import GRADING_TEXT_PROMPT_TEMPLATE
+        prompt = (prompt or GRADING_TEXT_PROMPT_TEMPLATE).rstrip() + "\n\n/no_think"
+    cfg = {k: v for k, v in cfg.items() if k != "no_think"}
     t0 = time.monotonic()
     try:
         res = await llm.grade_text_task(

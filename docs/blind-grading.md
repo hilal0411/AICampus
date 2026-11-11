@@ -67,6 +67,11 @@ Unter *Studie verwalten → 🤖 Modelle* (PROF/Admin):
   Name (= Label in den Ergebnissen). Vorlagen für Ollama, OpenRouter, Groq.
 - **testen:** bewertet die erste importierte Antwort einmal und zeigt Punkte,
   Dauer oder die Fehlermeldung. Speichert nichts.
+- **Timeout** (Sekunden) pro Modell: wie lange auf eine Bewertung gewartet wird
+  (Default 300). Kleine Rechner brauchen beim ersten Aufruf länger.
+- **Denkmodus aus:** hängt `/no_think` an den Prompt. Qwen3 & Co. antworten dann
+  direkt ohne langen Denkprozess, das ist auf Laptops um ein Vielfaches schneller.
+  Für den Vergleich festhalten, mit welcher Einstellung gelaufen wurde.
 - **Aktiv-Häkchen:** nur aktive Modelle laufen mit. **entfernen** löscht den
   Endpoint, aber keine bisherigen Bewertungen.
 - **▶ Alle Antworten … bewerten lassen:** läuft im Hintergrund mit

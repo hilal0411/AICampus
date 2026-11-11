@@ -208,6 +208,16 @@ def _endpoint_fields(body: dict, partial: bool = False) -> dict:
             out[key] = str(body[key]).strip()
     if "enabled" in body:
         out["enabled"] = bool(body["enabled"])
+    if "no_think" in body:
+        out["no_think"] = bool(body["no_think"])
+    if body.get("timeout_s") not in (None, ""):
+        try:
+            t = int(body["timeout_s"])
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Timeout muss eine ganze Zahl (Sekunden) sein.")
+        if not 10 <= t <= 3600:
+            raise HTTPException(400, "Timeout: 10 bis 3600 Sekunden.")
+        out["timeout_s"] = t
     if not partial:
         for key in ("api_url", "model"):
             if not out.get(key):
@@ -305,7 +315,7 @@ async def test_endpoint(
         item = StudyItem(course_id=course_id, task_key="test", task_title="Test",
                          task_description="Was ist 2 + 2?", model_solution="4", max_points=1, answer="4")
     from services.llm_service import LLMService
-    r = await bgs.grade_item(LLMService(), item, bgs.endpoint_config(ep, timeout=120))
+    r = await bgs.grade_item(LLMService(), item, bgs.endpoint_config(ep))
     return {"ok": r["points"] is not None, **r, "max_points": item.max_points}
 
 

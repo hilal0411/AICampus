@@ -153,6 +153,10 @@ def migrate_schema():
             "quote_ctx": "VARCHAR(2000)",  # Kontext um die Quote (eindeutige Ortung)
             "quote_off": "INTEGER",  # Startoffset der Quote innerhalb von quote_ctx
         },
+        "study_model_endpoints": {
+            "timeout_s": "INTEGER DEFAULT 300",  # Blind-Grading-Studie: Timeout pro Aufruf
+            "no_think": "BOOLEAN DEFAULT 0",     # Denkmodus aus (Qwen3: /no_think)
+        },
         "user_courses": {
             "annotation": "TEXT",  # Freie Anmerkung je Mitglied (z.B. Übungsgruppe)
         },

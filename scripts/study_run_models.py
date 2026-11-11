@@ -61,11 +61,11 @@ async def run(args) -> int:
         ).all()
         if args.models or args.api_url or not ui_eps:
             # Modelle von der Kommandozeile (bzw. Fallback: Modell aus den Settings)
-            endpoints = [(name, {"api_url": url, "api_key": api_key, "model": name, "timeout": args.timeout})
+            endpoints = [(name, {"api_url": url, "api_key": api_key, "model": name, "timeout": args.timeout or 300})
                          for name, url in parse_models(args.models or base["model"], args.api_url or base["api_url"])]
         else:
             # Modelle, die in der Oberfläche (Tab „Blind-Bewertung“) eingetragen und aktiv sind
-            endpoints = [(e.name, bgs.endpoint_config(e, args.timeout)) for e in ui_eps]
+            endpoints = [(e.name, bgs.endpoint_config(e, args.timeout or None)) for e in ui_eps]
         prompt = base.get("grading_prompt") if args.prompt_version == "default" else None
     if args.prompt_file:
         prompt = Path(args.prompt_file).read_text(encoding="utf-8")
@@ -84,7 +84,7 @@ def main() -> int:
     p.add_argument("--api-key", default="", help="API-Key (oder Env STUDY_API_KEY; Default: aus Settings)")
     p.add_argument("--prompt-version", default="default", help="Label für den verwendeten Prompt")
     p.add_argument("--prompt-file", default="", help="Eigener Grading-Prompt (gleiche Platzhalter wie in prompts/grading_prompt.py)")
-    p.add_argument("--timeout", type=int, default=300, help="Timeout pro Aufruf in Sekunden")
+    p.add_argument("--timeout", type=int, default=0, help="Timeout pro Aufruf in Sekunden (Default: Einstellung des Modells bzw. 300)")
     return asyncio.run(run(p.parse_args()))
 
 

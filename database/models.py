@@ -1712,4 +1712,6 @@ class StudyModelEndpoint(SQLModel, table=True):
     api_key: str = Field(default="", max_length=500)
     model: str = Field(max_length=200)          # Modellname beim Anbieter, z. B. "qwen3:4b"
     enabled: bool = Field(default=True)
+    timeout_s: int = Field(default=300)         # Timeout pro Aufruf (Sekunden)
+    no_think: bool = Field(default=False)       # Denkmodus aus: hängt "/no_think" an den Prompt (Qwen3)
     created_at: datetime = Field(default_factory=datetime.now)

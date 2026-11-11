@@ -49,7 +49,9 @@
       </p>
       <table class="w-full text-sm mb-3">
         <thead><tr class="text-left text-gray-500">
-          <th class="py-1">Aktiv</th><th>Name</th><th>Modell</th><th>API-URL</th><th>Key</th><th></th>
+          <th class="py-1">Aktiv</th><th>Name</th><th>Modell</th><th>API-URL</th><th>Key</th>
+          <th title="Maximale Wartezeit pro Bewertung">Timeout</th>
+          <th title="Hängt /no_think an den Prompt: Qwen3 &amp; Co. antworten dann direkt ohne langen Denkprozess (viel schneller)">Denkmodus aus</th><th></th>
         </tr></thead>
         <tbody id="ep-body"></tbody>
       </table>
@@ -79,6 +81,14 @@
         <div class="md:col-span-1">
           <label class="block text-xs text-gray-600 mb-1">API-Key</label>
           <input id="ep-key" type="password" placeholder="ollama" class="w-full border border-gray-300 rounded px-2 py-1.5 text-sm">
+        </div>
+        <div class="md:col-span-1">
+          <label class="block text-xs text-gray-600 mb-1">Timeout (s)</label>
+          <input id="ep-timeout" type="number" min="10" max="3600" value="300" class="w-full border border-gray-300 rounded px-2 py-1.5 text-sm">
+        </div>
+        <div class="md:col-span-2 flex items-center gap-2 pb-2">
+          <input id="ep-nothink" type="checkbox">
+          <label for="ep-nothink" class="text-sm text-gray-700" title="Qwen3 &amp; Co.: ohne langen Denkprozess antworten (viel schneller)">Denkmodus aus (<code>/no_think</code>)</label>
         </div>
         <div class="md:col-span-6">
           <button type="submit" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700">+ Modell hinzufügen</button>
@@ -306,13 +316,14 @@
 
   // ── Modelle ──
   const PRESETS = {
-    ollama: { url: "http://localhost:11434/v1", key: "ollama", model: "qwen3:4b" },
+    ollama: { url: "http://localhost:11434/v1", key: "ollama", model: "qwen3:4b", noThink: true },
     openrouter: { url: "https://openrouter.ai/api/v1", key: "", model: "qwen/qwen3-8b:free" },
     groq: { url: "https://api.groq.com/openai/v1", key: "", model: "llama-3.1-8b-instant" },
   };
   $("ep-preset").addEventListener("change", (e) => {
     const p = PRESETS[e.target.value]; if (!p) return;
     $("ep-url").value = p.url; $("ep-model").value = p.model; $("ep-key").value = p.key;
+    $("ep-nothink").checked = !!p.noThink;
   });
 
   async function jsonFetch(url, opts = {}) {
@@ -327,13 +338,15 @@
     const eps = await jsonFetch(`${api}/endpoints`);
     const body = $("ep-body"); body.innerHTML = "";
     if (!eps.length) {
-      body.innerHTML = '<tr><td colspan="6" class="py-2 text-gray-500">Noch keine Modelle eingetragen.</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="py-2 text-gray-500">Noch keine Modelle eingetragen.</td></tr>';
     }
     eps.forEach((ep) => {
       const tr = document.createElement("tr");
       tr.className = "border-t border-gray-100 align-top";
       tr.innerHTML = `<td class="py-1.5"><input type="checkbox" ${ep.enabled ? "checked" : ""}></td>
         <td class="font-medium"></td><td></td><td class="text-xs text-gray-500 break-all"></td><td class="text-xs text-gray-400"></td>
+        <td><input type="number" min="10" max="3600" class="ep-timeout w-20 border border-gray-300 rounded px-1 py-0.5 text-xs"> <span class="text-xs text-gray-400">s</span></td>
+        <td class="text-center"><input type="checkbox" class="ep-nothink"></td>
         <td class="whitespace-nowrap text-right">
           <button data-a="test" class="text-blue-600 hover:underline text-xs mr-2">testen</button>
           <button data-a="del" class="text-red-600 hover:underline text-xs">entfernen</button>
@@ -342,6 +355,14 @@
       tr.children[2].textContent = ep.model;
       tr.children[3].textContent = ep.api_url;
       tr.children[4].textContent = ep.api_key_masked || "–";
+      const patch = async (data, revert) => {
+        try { await jsonFetch(`${api}/endpoints/${ep.id}`, { method: "PATCH", body: JSON.stringify(data) }); showToast("Gespeichert.", "success"); }
+        catch (err) { showToast(err.message, "error"); revert(); }
+      };
+      const tIn = tr.querySelector(".ep-timeout"); tIn.value = ep.timeout_s;
+      tIn.onchange = () => patch({ timeout_s: tIn.value }, () => (tIn.value = ep.timeout_s));
+      const nt = tr.querySelector(".ep-nothink"); nt.checked = ep.no_think;
+      nt.onchange = () => patch({ no_think: nt.checked }, () => (nt.checked = !nt.checked));
       tr.querySelector("input").onchange = async (e) => {
         try { await jsonFetch(`${api}/endpoints/${ep.id}`, { method: "PATCH", body: JSON.stringify({ enabled: e.target.checked }) }); }
         catch (err) { showToast(err.message, "error"); e.target.checked = !e.target.checked; }
@@ -370,9 +391,11 @@
     try {
       await jsonFetch(`${api}/endpoints`, { method: "POST", body: JSON.stringify({
         name: $("ep-name").value, model: $("ep-model").value,
-        api_url: $("ep-url").value, api_key: $("ep-key").value }) });
+        api_url: $("ep-url").value, api_key: $("ep-key").value,
+        timeout_s: $("ep-timeout").value, no_think: $("ep-nothink").checked }) });
       showToast("Modell hinzugefügt.", "success");
       ["ep-name", "ep-model", "ep-url", "ep-key"].forEach((id) => ($(id).value = ""));
+      $("ep-timeout").value = "300"; $("ep-nothink").checked = false;
       $("ep-preset").value = "";
       loadEndpoints();
     } catch (err) { showToast(err.message, "error"); }
