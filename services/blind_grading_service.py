@@ -20,6 +20,8 @@ from typing import Any, Iterable, Optional
 
 from sqlmodel import Session, select
 
+import logging
+
 from database.base import engine
 from database.models import StudyItem, StudyModelEndpoint, StudyModelRating, StudyRating, User
 
@@ -292,6 +294,8 @@ async def run_models(course_id: int, endpoints: list[tuple[str, dict]], runs: in
     return job
 
 
+_log = logging.getLogger("blind_grading")
+
 # Laufende Hintergrund-Jobs pro Kurs (In-Memory; reicht für den lokalen Studienbetrieb).
 _JOBS: dict[int, RunJob] = {}
 
@@ -319,7 +323,9 @@ def start_job(course_id: int, runs: int, endpoint_ids: Optional[list[int]] = Non
 
     async def _runner():
         try:
-            await run_models(course_id, endpoints, runs, job=job, log=lambda *_: None)
+            await run_models(course_id, endpoints, runs, job=job,
+                             log=lambda msg: _log.info("[Blind-Studie] %s", msg))
+            _log.info("[Blind-Studie] %s", job.message)
         except Exception as e:  # pragma: no cover
             job.status, job.message = "failed", f"Fehler: {e}"
 
