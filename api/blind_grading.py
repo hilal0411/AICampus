@@ -159,12 +159,26 @@ async def import_items(
     _require_prof(user, course_id, session)
     raw = await file.read()
     try:
-        n = bgs.import_items(session, course_id, bgs.parse_rows(raw, file.filename or ""))
+        n, skipped = bgs.import_items(session, course_id, bgs.parse_rows(raw, file.filename or ""))
     except bgs.ImportError_ as e:
         raise HTTPException(400, str(e))
     except (ValueError, UnicodeDecodeError) as e:
         raise HTTPException(400, f"Datei konnte nicht gelesen werden: {e}")
-    return {"imported": n}
+    return {"imported": n, "skipped": skipped}
+
+
+@router.delete("/courses/{course_id}/items")
+async def delete_items(
+    course_id: int,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Alle Studien-Antworten des Kurses samt allen Bewertungen löschen."""
+    _require_prof(user, course_id, session)
+    job = bgs.get_job(course_id)
+    if job and job.status == "running":
+        raise HTTPException(400, "Bitte zuerst den laufenden Modell-Lauf abbrechen.")
+    return {"deleted": bgs.delete_all(session, course_id)}
 
 
 @router.get("/courses/{course_id}/summary")
@@ -363,5 +377,5 @@ async def cancel_run(
     _require_prof(user, course_id, session)
     job = bgs.get_job(course_id)
     if job and job.status == "running":
-        job.cancel = True
+        job.stop()
     return {"ok": True}

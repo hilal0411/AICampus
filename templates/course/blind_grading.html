@@ -37,6 +37,10 @@
            class="inline-block px-3 py-1.5 rounded-lg border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50">
           ⬇ Alle Bewertungen als CSV exportieren
         </a>
+        <button type="button" id="delete-all"
+                class="ml-2 inline-block px-3 py-1.5 rounded-lg border border-red-200 text-sm font-medium text-red-600 hover:bg-red-50">
+          🗑 Alle Antworten &amp; Bewertungen löschen
+        </button>
       </div>
     </div>
 
@@ -309,10 +313,19 @@
     const res = await fetch(`${api}/import`, { method: "POST", credentials: "same-origin", body: fd });
     const data = await res.json();
     if (!res.ok) { showToast(data.detail || "Import fehlgeschlagen.", "error"); return; }
-    showToast(`${data.imported} Antworten importiert.`, "success");
+    showToast(`${data.imported} Antworten importiert` + (data.skipped ? `, ${data.skipped} schon vorhanden (übersprungen).` : "."), "success");
     loadSummary(); load();
   });
   loadSummary();
+
+  $("delete-all").addEventListener("click", async () => {
+    if (!confirm("Wirklich ALLE Antworten dieses Kurses samt allen Tutor- und Modell-Bewertungen löschen? Das lässt sich nicht rückgängig machen.")) return;
+    const res = await fetch(`${api}/items`, { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json();
+    if (!res.ok) { showToast(data.detail || "Löschen fehlgeschlagen.", "error"); return; }
+    showToast(`${data.deleted} Antworten gelöscht.`, "success");
+    loadSummary(); load();
+  });
 
   // ── Modelle ──
   const PRESETS = {

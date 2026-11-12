@@ -58,9 +58,15 @@ def parse_rows(raw: bytes, filename: str = "") -> list[dict]:
     return list(csv.DictReader(io.StringIO(text), delimiter=delimiter))
 
 
-def import_items(session: Session, course_id: int, rows: Iterable[dict]) -> int:
-    """Validiert alle Zeilen und legt StudyItems an (alles oder nichts)."""
+def import_items(session: Session, course_id: int, rows: Iterable[dict]) -> tuple[int, int]:
+    """Validiert alle Zeilen und legt StudyItems an (alles oder nichts).
+    Antworten, die es im Kurs schon gibt (gleicher task_key + gleiche Antwort),
+    werden übersprungen — doppelter Import erzeugt keine Duplikate.
+    Returns: (importiert, übersprungen)"""
+    existing = {(k, a) for k, a in session.exec(
+        select(StudyItem.task_key, StudyItem.answer).where(StudyItem.course_id == course_id)).all()}
     items: list[StudyItem] = []
+    skipped = 0
     for i, row in enumerate(rows, start=2):  # Zeile 1 = Header
         row = {k.strip(): v for k, v in row.items() if k}
         for field in REQUIRED_FIELDS:
@@ -68,6 +74,11 @@ def import_items(session: Session, course_id: int, rows: Iterable[dict]) -> int:
                 raise ImportError_(f"Zeile {i}: '{field}' fehlt.")
         max_points = _to_float(row.get("max_points"), "max_points", i, True)
         intended = _to_float(row.get("intended_points"), "intended_points", i, False)
+        key = (str(row["task_key"]).strip(), str(row["answer"]))
+        if key in existing:
+            skipped += 1
+            continue
+        existing.add(key)
         if intended is not None and not (0 <= intended <= max_points):
             raise ImportError_(f"Zeile {i}: intended_points muss zwischen 0 und max_points liegen.")
         items.append(StudyItem(
@@ -82,11 +93,24 @@ def import_items(session: Session, course_id: int, rows: Iterable[dict]) -> int:
             error_type=(str(row.get("error_type")).strip() or None) if row.get("error_type") else None,
             source=(str(row.get("source")).strip() or None) if row.get("source") else None,
         ))
-    if not items:
+    if not items and not skipped:
         raise ImportError_("Die Datei enthält keine Zeilen.")
     session.add_all(items)
     session.commit()
-    return len(items)
+    return len(items), skipped
+
+
+def delete_all(session: Session, course_id: int) -> int:
+    """Alle Studien-Antworten eines Kurses inkl. aller Bewertungen löschen."""
+    ids = list(session.exec(select(StudyItem.id).where(StudyItem.course_id == course_id)).all())
+    if ids:
+        for model in (StudyRating, StudyModelRating):
+            for row in session.exec(select(model).where(model.item_id.in_(ids))).all():  # type: ignore[attr-defined]
+                session.delete(row)
+        for row in session.exec(select(StudyItem).where(StudyItem.course_id == course_id)).all():
+            session.delete(row)
+        session.commit()
+    return len(ids)
 
 
 def rater_order(session: Session, course_id: int, rater_id: int) -> list[int]:
@@ -194,8 +218,64 @@ def endpoint_config(ep: StudyModelEndpoint, timeout: Optional[int] = None) -> di
             "timeout": timeout or ep.timeout_s or 300, "no_think": bool(ep.no_think)}
 
 
+def _is_ollama(url: str) -> bool:
+    return ":11434" in url or "ollama" in url.lower()
+
+
+async def _grade_ollama_native(llm, item: StudyItem, cfg: dict, prompt: Optional[str]) -> dict:
+    """Ollama-eigene API (/api/chat) mit think=false.
+
+    Über die OpenAI-kompatible Schnittstelle lässt sich der Denkmodus von
+    Qwen3 & Co. nicht zuverlässig abschalten (/no_think wird ignoriert);
+    die native API kennt dafür den Parameter "think"."""
+    import httpx
+    from prompts.grading_prompt import GRADING_TEXT_PROMPT_TEMPLATE
+    base = cfg["api_url"].rstrip("/")
+    if base.endswith("/v1"):
+        base = base[:-3]
+    rendered = llm._render_prompt(
+        prompt or GRADING_TEXT_PROMPT_TEMPLATE,
+        task_description=item.task_description,
+        model_solution=item.model_solution or NO_SOLUTION,
+        student_solution=item.answer,
+        max_points=item.max_points,
+        text_template="(Keine Vorlage hintergelegt)",
+        previous_feedback="",
+    )
+    payload = {
+        "model": cfg["model"],
+        "messages": [
+            {"role": "system", "content": "Du bist ein hilfsbereiter Tutor. Antworte NUR mit gueltigem JSON."},
+            {"role": "user", "content": rendered},
+        ],
+        "stream": False,
+        "think": False,
+        "format": "json",
+        "options": {"temperature": llm.temperature},
+    }
+    async with httpx.AsyncClient(timeout=cfg.get("timeout") or 300, trust_env=False) as client:
+        r = await client.post(f"{base}/api/chat", json=payload)
+        if r.status_code == 400 and "think" in r.text.lower():
+            payload.pop("think")  # Modell ohne Denkmodus (z. B. qwen2.5) bzw. ältere Ollama-Version
+            r = await client.post(f"{base}/api/chat", json=payload)
+    if r.status_code != 200:
+        return {"success": False, "error": f"Ollama HTTP {r.status_code}: {r.text[:200]}"}
+    content = (r.json().get("message") or {}).get("content", "")
+    data = llm._extract_json(content)
+    if data is None:
+        return {"success": False, "error": f"Keine JSON-Antwort: {content[:200]!r}"}
+    return {"success": True, "data": data}
+
+
 async def grade_item(llm, item: StudyItem, cfg: dict, prompt: Optional[str] = None) -> dict:
     """Eine Antwort von einem Modell bewerten lassen (unabhängig, ohne Vor-Feedback)."""
+    if cfg.get("no_think") and _is_ollama(cfg.get("api_url", "")):
+        t0 = time.monotonic()
+        try:
+            res = await _grade_ollama_native(llm, item, cfg, prompt)
+        except Exception as e:
+            res = {"success": False, "error": f"{type(e).__name__}: {e}" if str(e) else type(e).__name__}
+        return _finish(res, item, int((time.monotonic() - t0) * 1000))
     if cfg.get("no_think"):
         # Qwen3 & Co.: "/no_think" schaltet den langen Denk-Modus ab → deutlich schneller
         from prompts.grading_prompt import GRADING_TEXT_PROMPT_TEMPLATE
@@ -214,7 +294,10 @@ async def grade_item(llm, item: StudyItem, cfg: dict, prompt: Optional[str] = No
         )
     except Exception as e:  # Netzwerk/Endpoint-Fehler nicht durchreichen
         res = {"success": False, "error": str(e)}
-    ms = int((time.monotonic() - t0) * 1000)
+    return _finish(res, item, int((time.monotonic() - t0) * 1000))
+
+
+def _finish(res: dict, item: StudyItem, ms: int) -> dict:
     points, comment, error = None, "", None
     if res.get("success"):
         data = res.get("data") or {}
@@ -251,9 +334,16 @@ class RunJob:
     message: str = ""
     started_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     cancel: bool = False
+    task: Any = None  # asyncio.Task des Laufs (zum sofortigen Abbrechen)
 
     def public(self) -> dict:
-        return {k: v for k, v in self.__dict__.items() if k != "cancel"}
+        return {k: v for k, v in self.__dict__.items() if k not in ("cancel", "task")}
+
+    def stop(self) -> None:
+        """Sofort abbrechen — auch mitten in einem laufenden LLM-Aufruf."""
+        self.cancel = True
+        if self.task is not None and not self.task.done():
+            self.task.cancel()
 
 
 async def run_models(course_id: int, endpoints: list[tuple[str, dict]], runs: int,
@@ -326,8 +416,12 @@ def start_job(course_id: int, runs: int, endpoint_ids: Optional[list[int]] = Non
             await run_models(course_id, endpoints, runs, job=job,
                              log=lambda msg: _log.info("[Blind-Studie] %s", msg))
             _log.info("[Blind-Studie] %s", job.message)
+        except asyncio.CancelledError:
+            job.status, job.current = "cancelled", ""
+            job.message = f"Abgebrochen nach {job.done} von {job.total}."
+            _log.info("[Blind-Studie] %s", job.message)
         except Exception as e:  # pragma: no cover
             job.status, job.message = "failed", f"Fehler: {e}"
 
-    asyncio.get_running_loop().create_task(_runner())
+    job.task = asyncio.get_running_loop().create_task(_runner())
     return job

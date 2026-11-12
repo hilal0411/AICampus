@@ -40,7 +40,10 @@ uvicorn main:app --reload         # → http://localhost:8000, Login admin/admin
    lassen sich über *Meine Bewertungen* nachträglich ändern.
 4. **Modelle bewerten lassen:** im selben Bereich unter *🤖 Modelle* (siehe unten)
    oder per Skript.
-5. **Exportieren:** *Alle Bewertungen als CSV exportieren* (PROF/Admin).
+5. **Doppelter Import** wird erkannt (gleiche Aufgabe + gleiche Antwort wird
+   übersprungen). *Alle Antworten & Bewertungen löschen* setzt die Studie im Kurs
+   komplett zurück.
+6. **Exportieren:** *Alle Bewertungen als CSV exportieren* (PROF/Admin).
 
 ## Import-Format
 
@@ -69,8 +72,11 @@ Unter *Studie verwalten → 🤖 Modelle* (PROF/Admin):
   Dauer oder die Fehlermeldung. Speichert nichts.
 - **Timeout** (Sekunden) pro Modell: wie lange auf eine Bewertung gewartet wird
   (Default 300). Kleine Rechner brauchen beim ersten Aufruf länger.
-- **Denkmodus aus:** hängt `/no_think` an den Prompt. Qwen3 & Co. antworten dann
-  direkt ohne langen Denkprozess, das ist auf Laptops um ein Vielfaches schneller.
+- **Denkmodus aus:** Qwen3 & Co. antworten ohne langen Denkprozess, das ist auf
+  Laptops um ein Vielfaches schneller. Bei Ollama läuft der Aufruf dafür über die
+  native API (`/api/chat` mit `think: false`), weil `/no_think` über die
+  OpenAI-Schnittstelle ignoriert wird; bei anderen Anbietern wird `/no_think` an
+  den Prompt gehängt.
   Für den Vergleich festhalten, mit welcher Einstellung gelaufen wurde.
 - **Aktiv-Häkchen:** nur aktive Modelle laufen mit. **entfernen** löscht den
   Endpoint, aber keine bisherigen Bewertungen.
