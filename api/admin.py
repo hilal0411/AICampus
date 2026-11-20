@@ -111,7 +111,7 @@ async def create_course(
 
 class CourseDuplicateRequest(BaseModel):
     name: str
-    description: str
+    description: str | None = None  # None = Beschreibung des Originals übernehmen
     short_info: str = ""
 
 
@@ -128,7 +128,8 @@ async def duplicate_course(
         raise HTTPException(404, "Kurs nicht gefunden.")
 
     result = course_service.duplicate_course_content(
-        session, user, source_course, data.name, data.description, data.short_info
+        session, user, source_course, data.name,
+        source_course.description if data.description is None else data.description, data.short_info
     )
     new_course = result["course"]
     return {

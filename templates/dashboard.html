@@ -156,11 +156,6 @@
         <input type="text" id="new-course-short-info" placeholder="z.B. WS 2025/26 oder Modulnummer (optional)"
                maxlength="50" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
       </div>
-      <div>
-        <label class="block text-sm font-medium text-gray-700 mb-1">Beschreibung</label>
-        <textarea id="new-course-desc" rows="2" placeholder="Kurze Beschreibung..."
-                  class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"></textarea>
-      </div>
     </div>
 
     <div class="flex justify-end gap-3 mt-6">
@@ -179,13 +174,11 @@
   function closeCreateCourseModal() {
     document.getElementById('create-course-modal').classList.add('hidden');
     document.getElementById('new-course-name').value = '';
-    document.getElementById('new-course-desc').value = '';
     document.getElementById('new-course-short-info').value = '';
   }
 
   async function createCourse() {
     const name = document.getElementById('new-course-name').value.trim();
-    const desc = document.getElementById('new-course-desc').value.trim();
     const shortInfo = document.getElementById('new-course-short-info').value.trim();
 
     if (!name) {
@@ -197,7 +190,7 @@
       const res = await fetch('/api/admin/courses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description: desc, short_info: shortInfo }),
+        body: JSON.stringify({ name, short_info: shortInfo }),
         credentials: 'same-origin',
       });
 

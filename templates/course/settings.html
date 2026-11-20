@@ -3433,11 +3433,6 @@
                  class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
         </div>
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">Beschreibung</label>
-          <textarea id="duplicate-course-desc" rows="2" placeholder="Kurze Beschreibung..."
-                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"></textarea>
-        </div>
-        <div>
           <label class="block text-sm font-medium text-gray-700 mb-1">Kurzbeschreibung</label>
           <input type="text" id="duplicate-course-short-info" placeholder="z.B. WS 2025/26 oder Modulnummer (optional)"
                  maxlength="50" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
@@ -3455,13 +3450,11 @@
   // ─── Kurs duplizieren ──────────────────────────────────────────
   const duplicateDefaults = {
     name: {{ course.name | tojson }},
-    description: {{ course.description | tojson }},
     short_info: {{ course.short_info | tojson }},
   };
 
   function showDuplicateCourseModal() {
     document.getElementById('duplicate-course-name').value = duplicateDefaults.name + ' (Kopie)';
-    document.getElementById('duplicate-course-desc').value = duplicateDefaults.description;
     document.getElementById('duplicate-course-short-info').value = duplicateDefaults.short_info;
     document.getElementById('duplicate-course-modal').classList.remove('hidden');
   }
@@ -3469,13 +3462,11 @@
   function closeDuplicateCourseModal() {
     document.getElementById('duplicate-course-modal').classList.add('hidden');
     document.getElementById('duplicate-course-name').value = '';
-    document.getElementById('duplicate-course-desc').value = '';
     document.getElementById('duplicate-course-short-info').value = '';
   }
 
   async function duplicateCourse() {
     const name = document.getElementById('duplicate-course-name').value.trim();
-    const description = document.getElementById('duplicate-course-desc').value.trim();
     const shortInfo = document.getElementById('duplicate-course-short-info').value.trim();
 
     if (!name) {
@@ -3488,7 +3479,7 @@
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description, short_info: shortInfo }),
+        body: JSON.stringify({ name, short_info: shortInfo }),
       });
 
       const data = await res.json();
