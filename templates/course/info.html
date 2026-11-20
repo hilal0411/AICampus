@@ -1,0 +1,32 @@
+{% extends "course/base.html" %}
+{% from "course/_teaser.html" import course_teaser %}
+
+{# Kurs-Tab "Info": Teaser (zentriert, in der Höhe begrenzt) über der Beschreibung, beides in einer Box (mobil full-bleed). #}
+
+{% block extra_head %}
+<style>
+  /* Mobil: Box heftet an den Fensterrändern, kein Abstand zur Tab-Leiste (wie Skript) */
+  @media (max-width: 639px) {
+    #course-tab-bar { margin-bottom: 0; }
+  }
+</style>
+{% endblock %}
+
+{% block course_content %}
+{% if teaser or course.description %}
+<div class="max-w-3xl bg-white border border-gray-200 shadow-sm p-5 -mx-4 border-x-0 border-t-0 rounded-none sm:mx-auto sm:border-t sm:border-x sm:rounded-xl">
+  {{ course_teaser(teaser, "mx-auto w-fit max-w-full overflow-hidden rounded-lg" ~ (" mb-5" if course.description else ""), "natural") }}
+  {% if course.description %}
+  <div id="course-description" class="markdown-preview"></div>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+{% if course.description %}
+<script>
+  renderMarkdown({{ course.description | tojson }}, document.getElementById('course-description'), { bibliography: true });
+</script>
+{% endif %}
+{% endblock %}

@@ -579,6 +579,20 @@ def _user_ctx(user: User, role: str) -> dict[str, Any]:
     }
 
 
+def _course_teaser(session: Session, course: Course) -> dict | None:
+    """Teaser-Medium des Kurses ({url, mime_type, media_type}) oder None."""
+    if not course.teaser_media_id:
+        return None
+    m = session.get(CourseMedia, course.teaser_media_id)
+    if not m or m.deleted_at:
+        return None
+    return {
+        "url": media_service.media_url(m),
+        "mime_type": m.mime_type,
+        "media_type": m.media_type,
+    }
+
+
 def _course_tab_context(
     session: Session,
     user: User,
@@ -633,6 +647,17 @@ def _course_tab_context(
     ).all()
 
     tabs: list[dict[str, Any]] = []
+    # Info: für alle Kurs-Mitglieder + Admins (erster Tab, Default-Landing)
+    if membership is not None or is_admin:
+        tabs.append(
+            {
+                "key": "info",
+                "icon": "ℹ️",
+                "label": "Info",
+                "url": f"/courses/{course_id}/info",
+                "active": active_tab == "info",
+            }
+        )
     if is_tutor or is_admin or visible_sections:
         tabs.append(
             {
@@ -1301,21 +1326,33 @@ async def course_page(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Kurs-Start: leitet zum Skript weiter (falls sichtbar), sonst zu den Aufgaben, sonst zum Forum."""
+    """Kurs-Start: leitet zum Info-Tab weiter."""
     membership, ctx = _course_tab_context(
-        session, user, request, course_id, active_tab="tasks"
+        session, user, request, course_id, active_tab="info"
     )
 
-    if not membership:
+    if not membership and not ctx["is_admin"]:
         raise HTTPException(403, "Du bist kein Mitglied dieses Kurses.")
 
-    # Standard-Landing: Skript (wenn der Nutzer es sieht), sonst Aufgaben,
-    # sonst Forum (verbleibender Tab, wenn auch keine sichtbaren Aufgaben da sind).
-    if ctx["is_tutor"] or ctx["is_admin"] or ctx["has_visible_sections"]:
-        return RedirectResponse(url=f"/courses/{course_id}/script", status_code=302)
-    if ctx["has_visible_tasks"]:
-        return RedirectResponse(url=f"/courses/{course_id}/tasks", status_code=302)
-    return RedirectResponse(url=f"/courses/{course_id}/forum", status_code=302)
+    return RedirectResponse(url=f"/courses/{course_id}/info", status_code=302)
+
+
+@app.get("/courses/{course_id}/info", response_class=HTMLResponse)
+async def course_info_page(
+    course_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Kurs-Tab 'Info': Teaser + Beschreibung (für alle Kurs-Mitglieder + Admins)."""
+    membership, ctx = _course_tab_context(
+        session, user, request, course_id, active_tab="info"
+    )
+    if not membership and not ctx["is_admin"]:
+        raise HTTPException(403, "Du bist kein Mitglied dieses Kurses.")
+    ctx["page_title"] = f"Info — {ctx['course']['name']}"
+    ctx["teaser"] = _course_teaser(session, session.get(Course, course_id))
+    return templates.TemplateResponse("course/info.html", ctx)
 
 
 @app.get("/api/courses/{course_id}/tasks/list-html")
@@ -2248,15 +2285,7 @@ async def join_page(
         raise HTTPException(404, "Kurs nicht gefunden.")
 
     # Kurs-Teaser (Medium aus den Kurs-Einstellungen) für die Einladungsseite
-    teaser = None
-    if course.teaser_media_id:
-        teaser_media = session.get(CourseMedia, course.teaser_media_id)
-        if teaser_media and not teaser_media.deleted_at:
-            teaser = {
-                "url": media_service.media_url(teaser_media),
-                "mime_type": teaser_media.mime_type,
-                "media_type": teaser_media.media_type,
-            }
+    teaser = _course_teaser(session, course)
 
     user = None
     try:
