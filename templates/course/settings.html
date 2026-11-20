@@ -255,6 +255,42 @@
       </div>
     </div>
 
+    <!-- Skript-Fragen -->
+    <div class="card p-4 mt-4">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+        <h3 class="font-semibold text-gray-800">Skript-Fragen</h3>
+        <span class="text-xs text-gray-400">Fragen der Studierenden im Skript (nur dieser Kurs)</span>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-sq-kpi-questions" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Fragen (Fenster)</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-sq-kpi-students" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Fragende Studierende</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-sq-kpi-llm" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">KI-Antworten</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-sq-kpi-errors" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Fehler</div>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div>
+          <h4 class="text-sm font-medium text-gray-600 mb-2">Fragen pro Tag</h4>
+          <div class="h-56 relative"><canvas id="ca-sq-daily-chart"></canvas></div>
+        </div>
+        <div>
+          <h4 class="text-sm font-medium text-gray-600 mb-2">Top-Kapitel</h4>
+          <div id="ca-sq-top-sections" class="overflow-x-auto"></div>
+        </div>
+      </div>
+    </div>
+
     <!-- Handschrift → LaTeX -->
     <div class="card p-4 mt-4">
       <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
@@ -497,6 +533,7 @@
   let caFbAttemptsChart = null;
   let caFbScatterChart = null;
   let caHintDailyChart = null;
+  let caSqDailyChart = null;
 
   function caEsc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
@@ -751,6 +788,49 @@
         ${hint.top_tasks.map(r => `<tr class="hover:bg-gray-50 border-t">
           <td class="py-2 px-3 text-sm font-medium">${caEsc(r.title)}</td>
           <td class="py-2 px-3 text-sm text-center">${r.count} <span class="text-gray-400 text-xs">(${hintTotal ? Math.round(r.count / hintTotal * 100) : 0}%)</span></td>
+          <td class="py-2 px-3 text-sm text-center">${r.students}</td>
+        </tr>`).join('')}
+      </table>`;
+    }
+
+    // Skript-Fragen
+    const sq = data.script_questions || {};
+    document.getElementById('ca-sq-kpi-questions').textContent = sq.questions ?? 0;
+    document.getElementById('ca-sq-kpi-students').textContent = sq.students ?? 0;
+    document.getElementById('ca-sq-kpi-llm').textContent = sq.llm_answers ?? 0;
+    document.getElementById('ca-sq-kpi-errors').textContent = sq.errors ?? 0;
+    if (caSqDailyChart) caSqDailyChart.destroy();
+    caSqDailyChart = new Chart(document.getElementById('ca-sq-daily-chart'), {
+      type: 'bar',
+      data: {
+        labels: (sq.daily || []).map(d => d.date.slice(5).replace('-', '.')),
+        datasets: [{
+          label: 'Fragen',
+          data: (sq.daily || []).map(d => d.count),
+          backgroundColor: 'rgba(99, 102, 241, 0.55)',
+          hoverBackgroundColor: 'rgba(99, 102, 241, 0.8)',
+          borderRadius: 2,
+        }],
+      },
+      options: {
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, ticks: { stepSize: 1 } },
+          x: { grid: { display: false } },
+        },
+      },
+    });
+    const sqTopEl = document.getElementById('ca-sq-top-sections');
+    if (!sq.top_sections || !sq.top_sections.length) {
+      sqTopEl.innerHTML = '<div class="text-center py-4 text-gray-400 text-xs">Keine Fragen im gewählten Zeitraum.</div>';
+    } else {
+      const sqTotal = sq.top_sections.reduce((s, r) => s + r.count, 0);
+      sqTopEl.innerHTML = `<table class="w-full border-collapse">
+        <tr class="bg-gray-100">${['Kapitel', 'Fragen', 'Studenten'].map(h => `<th class="text-left py-2 px-3 text-sm font-semibold">${h}</th>`).join('')}</tr>
+        ${sq.top_sections.map(r => `<tr class="hover:bg-gray-50 border-t">
+          <td class="py-2 px-3 text-sm font-medium">${caEsc(r.title)}</td>
+          <td class="py-2 px-3 text-sm text-center">${r.count} <span class="text-gray-400 text-xs">(${sqTotal ? Math.round(r.count / sqTotal * 100) : 0}%)</span></td>
           <td class="py-2 px-3 text-sm text-center">${r.students}</td>
         </tr>`).join('')}
       </table>`;

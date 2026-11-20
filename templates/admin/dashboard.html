@@ -305,6 +305,42 @@
           </div>
         </div>
 
+        <!-- Skript-Fragen -->
+        <div class="card p-4 mb-4">
+          <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+            <h3 class="font-semibold text-gray-800">Skript-Fragen</h3>
+            <span class="text-xs text-gray-400">Fragen der Studierenden im Skript</span>
+          </div>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+            <div class="bg-gray-50 rounded-lg p-3 text-center">
+              <div id="sq-kpi-questions" class="text-xl font-bold text-gray-900">–</div>
+              <div class="text-xs text-gray-500 mt-1">Fragen (Fenster)</div>
+            </div>
+            <div class="bg-gray-50 rounded-lg p-3 text-center">
+              <div id="sq-kpi-students" class="text-xl font-bold text-gray-900">–</div>
+              <div class="text-xs text-gray-500 mt-1">Fragende Studierende</div>
+            </div>
+            <div class="bg-gray-50 rounded-lg p-3 text-center">
+              <div id="sq-kpi-llm" class="text-xl font-bold text-gray-900">–</div>
+              <div class="text-xs text-gray-500 mt-1">KI-Antworten</div>
+            </div>
+            <div class="bg-gray-50 rounded-lg p-3 text-center">
+              <div id="sq-kpi-errors" class="text-xl font-bold text-gray-900">–</div>
+              <div class="text-xs text-gray-500 mt-1">Fehler</div>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <div>
+              <h4 class="text-sm font-medium text-gray-600 mb-2">Fragen pro Tag</h4>
+              <div class="h-56 relative"><canvas id="sq-daily-chart"></canvas></div>
+            </div>
+            <div>
+              <h4 class="text-sm font-medium text-gray-600 mb-2">Top-Kapitel</h4>
+              <div id="sq-top-sections" class="overflow-x-auto"></div>
+            </div>
+          </div>
+        </div>
+
         <!-- DM-Nutzung -->
         <div class="card p-4 mb-4">
           <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
@@ -2273,6 +2309,7 @@
   let analyticsFbAttemptsChart = null;
   let analyticsFbScatterChart = null;
   let analyticsHintDailyChart = null;
+  let analyticsSqDailyChart = null;
   let analyticsDmDailyChart = null;
   let analyticsDmSizesChart = null;
   let analyticsSelectedUser = null;
@@ -2313,7 +2350,7 @@
   async function loadAnalytics() {
     const days = document.getElementById('analytics-days').value || '30';
     const courseId = document.getElementById('analytics-course').value;
-    const [ov, pages, courses, users, mcp, mcpRecent, dm, fb, hint, hw] = await Promise.all([
+    const [ov, pages, courses, users, mcp, mcpRecent, dm, fb, hint, sqData, hw] = await Promise.all([
       fetch(`/api/admin/analytics/overview?days=${days}`, { credentials: 'same-origin' }).then(r => r.json()),
       fetch(`/api/admin/analytics/top-pages?days=${days}${courseId ? `&course_id=${courseId}` : ''}`, { credentials: 'same-origin' }).then(r => r.json()),
       fetch(`/api/admin/analytics/top-courses?days=${days}`, { credentials: 'same-origin' }).then(r => r.json()),
@@ -2323,6 +2360,7 @@
       fetch(`/api/admin/analytics/dm?days=${days}`, { credentials: 'same-origin' }).then(r => r.json()),
       fetch(`/api/admin/analytics/feedback?days=${days}`, { credentials: 'same-origin' }).then(r => r.json()),
       fetch(`/api/admin/analytics/hints?days=${days}`, { credentials: 'same-origin' }).then(r => r.json()),
+      fetch(`/api/admin/analytics/script-questions?days=${days}`, { credentials: 'same-origin' }).then(r => r.json()),
       fetch(`/api/admin/analytics/handwriting?days=${days}`, { credentials: 'same-origin' }).then(r => r.json()),
     ]);
 
@@ -2646,6 +2684,49 @@
         ${hint.top_tasks.map(r => `<tr class="hover:bg-gray-50 border-t">
           <td class="py-2 px-3 text-sm font-medium">${escHtml(r.title)}</td>
           <td class="py-2 px-3 text-sm text-center">${r.count} <span class="text-gray-400 text-xs">(${hintTotal ? Math.round(r.count / hintTotal * 100) : 0}%)</span></td>
+          <td class="py-2 px-3 text-sm text-center">${r.students}</td>
+        </tr>`).join('')}
+      </table>`;
+    }
+
+    // Skript-Fragen
+    const sq = sqData;
+    document.getElementById('sq-kpi-questions').textContent = sq.questions ?? 0;
+    document.getElementById('sq-kpi-students').textContent = sq.students ?? 0;
+    document.getElementById('sq-kpi-llm').textContent = sq.llm_answers ?? 0;
+    document.getElementById('sq-kpi-errors').textContent = sq.errors ?? 0;
+    if (analyticsSqDailyChart) analyticsSqDailyChart.destroy();
+    analyticsSqDailyChart = new Chart(document.getElementById('sq-daily-chart'), {
+      type: 'bar',
+      data: {
+        labels: (sq.daily || []).map(d => d.date.slice(5).replace('-', '.')),
+        datasets: [{
+          label: 'Fragen',
+          data: (sq.daily || []).map(d => d.count),
+          backgroundColor: 'rgba(99, 102, 241, 0.55)',
+          hoverBackgroundColor: 'rgba(99, 102, 241, 0.8)',
+          borderRadius: 2,
+        }],
+      },
+      options: {
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, ticks: { stepSize: 1 } },
+          x: { grid: { display: false } },
+        },
+      },
+    });
+    const sqTopEl = document.getElementById('sq-top-sections');
+    if (!sq.top_sections || !sq.top_sections.length) {
+      sqTopEl.innerHTML = '<div class="text-center py-4 text-gray-400 text-xs">Keine Fragen im gewählten Zeitraum.</div>';
+    } else {
+      const sqTotal = sq.top_sections.reduce((s, r) => s + r.count, 0);
+      sqTopEl.innerHTML = `<table class="w-full border-collapse">
+        <tr class="bg-gray-100">${['Kapitel', 'Fragen', 'Studenten'].map(h => `<th class="text-left py-2 px-3 text-sm font-semibold">${h}</th>`).join('')}</tr>
+        ${sq.top_sections.map(r => `<tr class="hover:bg-gray-50 border-t">
+          <td class="py-2 px-3 text-sm font-medium">${escHtml(r.title)}</td>
+          <td class="py-2 px-3 text-sm text-center">${r.count} <span class="text-gray-400 text-xs">(${sqTotal ? Math.round(r.count / sqTotal * 100) : 0}%)</span></td>
           <td class="py-2 px-3 text-sm text-center">${r.students}</td>
         </tr>`).join('')}
       </table>`;
