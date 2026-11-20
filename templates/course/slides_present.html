@@ -159,6 +159,7 @@ body.aicampus-laser * {
       <button type="button" data-action="redo"><kbd>Strg</kbd><kbd>Y</kbd><span>Zug wiederholen</span></button>
       {% endif %}
       <button type="button" data-key="79"><kbd>O</kbd><span>Overview</span></button>
+      <button type="button" data-key="81"><kbd>Q</kbd><span>Zurück zu „Alle Folien“</span></button>
       <button type="button" data-key="80"><kbd>←</kbd><kbd>P</kbd><span>Previous Slide</span></button>
       <button type="button" data-key="78"><kbd>→</kbd><kbd>N</kbd><span>Next Slide</span></button>
       <button type="button" data-key="36"><kbd>Home</kbd><span>First Slide</span></button>
@@ -1156,6 +1157,10 @@ async function aicampusDoMount() {
       // V gehört dem Live-Verfolgen (Dozenten, s. aicampusLiveTutorBind). Ein
       // benutzerdefinierter Eintrag hat Vorrang vor dem Reveal-Default.
       86: () => {},
+      // Q = zurück zur Folienübersicht („← Alle Folien“ in der Toolbar).
+      81: (e) => {
+        if (!e.ctrlKey && !e.metaKey) window.location.href = "/courses/{{ course.id }}/slides";
+      },
       // Space/Enter in der Overview: das markierte Slide öffnen und DORT
       // bleiben. Natives Space würde deactivate() und danach NOCH next()
       // aufrufen → ein Slide zu weit. Außerhalb der Overview exakt das
