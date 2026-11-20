@@ -13,7 +13,8 @@ Datenschutz (bewusste Tool-Whitelist, keine generischen Read-Tools):
 - Rolle STUDENT: nur `is_visible=True`-Content; Aufgaben ohne
   Musterlösung und ohne MC-Richtigkeitsflags (mc_service.student_view)
 - Write-Tools (create_chapter / create_slide_deck / create_task /
-  reorder_content / edit_content / edit_applet / create_applet / edit_task / Versions-Tools):
+  reorder_content / edit_content / edit_applet / create_applet / edit_task / Versions-Tools;
+  edit_course nur Prof):
   nur Tutor/Prof +
   Write-Schalter des Tokens (PAT: allow_write, OAuth: Consent-Entscheidung
   bzw. Grant-Update in den Settings — gilt auch für Admins). Versionierung:
@@ -83,7 +84,7 @@ from services import bibtex as bib
 from services import mcp_oauth_service
 from services import mcp_token_service
 from services import notifications as notify
-from services import media_service, upload_service, version_service
+from services import course_service, media_service, upload_service, version_service
 from services.auth_service import set_current_user_id
 from services.content_edits import ContentEditError, _resolve_span, apply_content_edits
 from services.mc_service import McValidationError, mc_total_points, parse_mc_data, student_view, tutor_view
@@ -322,6 +323,8 @@ _MCP_INSTRUCTIONS = (
         "(Bilder und Videos (mp4/WebM) per Data-URL oder öffentlicher URL; "
         "SVG-Dateien werden nicht rasterisiert, sondern als SVG-Applet "
         "gespeichert, Video-Dateien als Video-Medium). "
+        "Als Prof: edit_course ändert Kurs-Titel, Kurzinfo, Beschreibung "
+        "(Markdown) und Teaser (einzelne Felder möglich). "
         "Übungsaufgaben: "
         "create_task (type 'text', 'mc', 'upload' oder 'extern' — Workspace-Aufgaben nur "
         "in der Kurs-Web-UI) und edit_task (bestehende Aufgaben, inkl. "
@@ -628,7 +631,8 @@ async def get_user_focus(ctx: Context) -> str:
 
 @mcp_tool
 async def course_overview(course_id: int, ctx: Context) -> str:
-    """Kursübersicht ohne Inhalt: Skript-Kapitel, Slide-Decks, Aufgaben, Quellen-Anzahl.
+    """Kursübersicht ohne Inhalt: Kurs-Grunddaten (Titel, Kurzinfo, Beschreibung,
+    Teaser), Skript-Kapitel, Slide-Decks, Aufgaben, Quellen-Anzahl.
 
     Für Studenten nur freigeschaltete Inhalte; für Tutor/Prof ALLE Einträge
     plus visible-Flag (visible=false = noch nicht für Studenten freigeschaltet
@@ -692,8 +696,15 @@ async def course_overview(course_id: int, ctx: Context) -> str:
             )
         ).one()
 
+        teaser = session.get(CourseMedia, course.teaser_media_id) if course.teaser_media_id else None
         out = {
-            "course": {"course_id": course.id, "name": course.name, "short_info": course.short_info},
+            "course": {
+                "course_id": course.id,
+                "name": course.name,
+                "short_info": course.short_info,
+                "description": course.description,  # Markdown (Info-Tab)
+                "teaser_media_id": teaser.id if teaser and not teaser.deleted_at else None,
+            },
             "script_sections": section_list,
             "slide_decks_and_scripts": deck_list,
             "tasks": task_list,
@@ -712,6 +723,8 @@ async def course_overview(course_id: int, ctx: Context) -> str:
                 " Aufgaben: read_task (inkl. Musterlösung); anlegen/editieren:"
                 " create_task (Typ 'text'/'mc') / edit_task."
             )
+            if role == CourseRole.PROF:
+                out["hint"] += " Kurs-Grunddaten (Titel/Kurzinfo/Beschreibung/Teaser): edit_course."
             out["applets"] = [
                 {"id": m.id, "title": m.title}
                 for m in session.exec(
@@ -1697,9 +1710,11 @@ def _resolve_editable(session: Session, course_id: int, ref: Union[int, str], ty
         return _resolve(session, Task, course_id, ref, "Aufgabe")
     if type == "reference":
         return _resolve_reference(session, course_id, ref)
+    if type == "course":  # ref wird ignoriert (der Kurs ist durch course_id gegeben)
+        return session.get(Course, course_id)
     raise McpToolError(
-        "type muss 'script_section', 'slide_deck', 'applet', 'task' oder "
-        "'reference' sein."
+        "type muss 'script_section', 'slide_deck', 'applet', 'task', "
+        "'reference' oder 'course' sein."
     )
 
 
@@ -2824,6 +2839,76 @@ async def read_upload_task_file(
         return _json({"file": name, "path": path, "truncated": truncated, "content": text})
 
 
+def _require_prof_for_course_type(type: str, role: CourseRole) -> None:
+    if type == "course" and role != CourseRole.PROF:
+        raise McpToolError("Kurs-Einstellungen (type='course') dürfen nur Professoren bearbeiten.")
+
+
+@mcp_tool
+async def edit_course(
+    course_id: int,
+    ctx: Context,
+    name: Optional[str] = None,
+    short_info: Optional[str] = None,
+    description: Optional[str] = None,
+    teaser_media_id: Optional[int] = None,
+    version_label: Optional[str] = None,
+) -> str:
+    """Ändert die Kurs-Grunddaten (nur Professor). Es werden NUR die
+    angegebenen Felder geändert; alle anderen bleiben unverändert.
+
+    - name: Kurstitel (nicht leer)
+    - short_info: Kurzinfo (max. 50 Zeichen, z. B. "WS 2025/26"; "" = leeren)
+    - description: Kursbeschreibung im Info-Tab, AICampus-Markdown
+      (markdown_manual; "" = leeren). Zum Ändern zuerst den aktuellen Wert
+      aus course_overview lesen.
+    - teaser_media_id: Medium-ID aus list_media (Bild/Video/Applet) als
+      Kurs-Teaser; 0 = Teaser entfernen
+
+    Vor der ersten Änderung wird der Ausgangszustand als Version gesichert;
+    nach dem Edit wird die Version „MCP Edit“ (neuer Zustand) angelegt
+    (Rückgängig: list_versions(type="course") + restore_version).
+    version_label: optionales kurzes Label für diese Version
+    (z. B. "Beschreibung überarbeitet"); Default „MCP Edit“."""
+    with Session(engine) as session:
+        user, _token, role = _auth(ctx, session, course_id, write=True, tool_name="edit_course")
+        _require_prof_for_course_type("course", role)
+        fields: dict = {}
+        if name is not None:
+            fields["name"] = name
+        if short_info is not None:
+            fields["short_info"] = short_info
+        if description is not None:
+            fields["description"] = description
+        if teaser_media_id is not None:
+            fields["teaser_media_id"] = teaser_media_id or None  # 0 = entfernen
+        if not fields:
+            raise McpToolError(
+                "Nichts zu ändern: 'name', 'short_info', 'description' oder 'teaser_media_id' angeben."
+            )
+        course = session.get(Course, course_id)
+        label = (version_label or "").strip()[:200] or "MCP Edit"
+        try:
+            version = course_service.update_course_settings(session, user, course, fields, label)
+        except HTTPException as e:
+            raise McpToolError(str(e.detail))
+        return _json({
+            "course": {
+                "course_id": course.id,
+                "name": course.name,
+                "short_info": course.short_info,
+                "description": course.description,
+                "teaser_media_id": course.teaser_media_id,
+            },
+            "changed": sorted(fields),
+            "note": (
+                f"Automatisch angelegt: Version „{version}“ (neuer Zustand). Zustand vorher = "
+                "die Version davor (Rückgängig: list_versions + restore_version)."
+                if version else _MCP_NOOP_VERSION_NOTE
+            ),
+        })
+
+
 @mcp_tool
 async def list_versions(
     course_id: int,
@@ -2835,17 +2920,19 @@ async def list_versions(
     Aufgabe oder Quelle.
 
     type = "script_section" | "slide_deck" | "applet" | "task" | "reference"
-    (bei reference: ref = Quellen-Key oder ID; sonst: ID oder exakter Titel).
+    | "course" (bei reference: ref = Quellen-Key oder ID; bei course = Kurs-
+    Einstellungen (nur Prof): ref wird ignoriert; sonst: ID oder exakter Titel).
     Neues Element → Version „Erstellt“; jedes MCP-Edit → Version „MCP Edit“
     (neuer Zustand). Zum Zurücksetzen: die Version VOR dem Edit per
     restore_version wiederherstellen."""
     with Session(engine) as session:
-        user, _token, _role = _auth(ctx, session, course_id, write=True, tool_name="list_versions")
+        user, _token, role = _auth(ctx, session, course_id, write=True, tool_name="list_versions")
+        _require_prof_for_course_type(type, role)
         entity = _resolve_editable(session, course_id, ref, type)
         versions = version_service.list_versions(session, user, type, int(entity.id))
         return _json({
             "id": entity.id,
-            "title": entity.title,
+            "title": getattr(entity, "title", None) or entity.name,
             "versions": versions,
             "hint": "Rückgängig: restore_version(course_id, type, ref, version_id).",
         })
@@ -2859,20 +2946,21 @@ async def restore_version(
     version_id: int,
     ctx: Context,
 ) -> str:
-    """Setzt ein Skript-Kapitel, Slide-Deck, Applet, eine Aufgabe oder Quelle
-    auf eine frühere Version zurück (version_id aus list_versions; ref/Type
+    """Setzt ein Skript-Kapitel, Slide-Deck, Applet, eine Aufgabe, Quelle oder
+    die Kurs-Einstellungen (type="course") auf eine frühere Version zurück (version_id aus list_versions; ref/Type
     wie bei list_versions). Der alte Zustand wird angewendet und als NEUE
     Version gespeichert — nichts geht verloren, Rückrollen ist jederzeit
     wieder möglich."""
     with Session(engine) as session:
-        user, _token, _role = _auth(ctx, session, course_id, write=True, tool_name="restore_version")
+        user, _token, role = _auth(ctx, session, course_id, write=True, tool_name="restore_version")
+        _require_prof_for_course_type(type, role)
         entity = _resolve_editable(session, course_id, ref, type)
         v = session.get(ContentVersion, version_id)
         if not v or v.entity_type != type or v.entity_id != entity.id:
             raise McpToolError(f"Version {version_id} gehört nicht zu diesem Element (siehe list_versions).")
         result = version_service.restore_version(session, user, version_id)
         return _json({
-            "message": f"Element '{entity.title}' wurde auf Version {version_id} zurückgesetzt.",
+            "message": f"Element '{getattr(entity, 'title', None) or entity.name}' wurde auf Version {version_id} zurückgesetzt.",
             "new_version_id": result["id"],
             "note": "Der wiederhergestellte Zustand ist jetzt die aktuelle (neueste) Version.",
         })

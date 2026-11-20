@@ -35,8 +35,10 @@
   <!-- Tab: Kurs-Einstellungen -->
   <div id="settings-tab-settings" class="settings-panel">
     <div class="max-w-2xl">
-      <div class="card py-6">
-        <form id="course-settings-form" class="space-y-4">
+      <div class="card">
+        {# Autosave + Versions-History: window.AV (autosave-versions.js) befüllt den Slot #}
+        <div id="av-course-slot" class="flex items-center gap-2 mb-4"></div>
+        <form id="course-settings-form" class="space-y-4" onsubmit="return false">
           <div>
             <label for="settings-name" class="block text-sm font-medium text-gray-700 mb-1">Titel</label>
             <input id="settings-name" type="text"
@@ -70,13 +72,6 @@
             <p class="text-xs text-gray-400 mt-1">
               Wird auf dem Dashboard (Kurs-Karte) und der Einladungsseite angezeigt.
             </p>
-          </div>
-
-          <div class="flex justify-end pt-2">
-            <button type="submit"
-                    class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 transition font-semibold">
-              Speichern
-            </button>
           </div>
         </form>
       </div>
@@ -855,61 +850,11 @@
   </script>
 
   <script>
-  window.courseDescEditor = createMdSplitView('settings-description-container', {
-    textareaId: 'settings-description',
-    toggleAnchor: 'settings-description-anchor',
-    storageKey: 'course-desc-panes-h',
-    bibliography: true,
-  });
-
-  document.getElementById('course-settings-form').addEventListener('submit', async function (e) {
-    e.preventDefault();
-
-    const name = document.getElementById('settings-name').value.trim();
-    const shortInfo = document.getElementById('settings-short-info').value.trim();
-    const description = (courseDescEditor ? courseDescEditor.getValue() : document.getElementById('settings-description').value).trim();
-    const teaserSel = document.getElementById('settings-teaser');
-    const teaserMediaId = teaserSel && teaserSel.value !== '' ? parseInt(teaserSel.value, 10) : null;
-
-    if (!name) {
-      showToast('Titel darf nicht leer sein.', 'error');
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/courses/' + courseId + '/name', {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name,
-          short_info: shortInfo,
-          description: description,
-          teaser_media_id: teaserMediaId,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data.detail || 'Fehler beim Speichern.', 'error');
-        return;
-      }
-
-      // Header im DOM aktualisieren
-      const h1El = document.getElementById('course-name');
-      const pEl = document.getElementById('course-subtitle');
-      if (h1El) h1El.textContent = name;
-      if (pEl) pEl.textContent = shortInfo;
-
-      showToast(data.message || 'Kurs aktualisiert.', 'success');
-    } catch (err) {
-      showToast('Fehler: ' + err.message, 'error');
-    }
-  });
-
-  // ─── Teaser-Medium: Auswahl aus den Kurs-Medien befüllen ─────────
   const teaserMediaMap = {}; // media_id → {url, mime_type, media_type}
   const courseTeaserMediaId = {{ course.teaser_media_id | tojson }};
+  let teaserLoaded = false;  // Optionsliste geladen? (sonst Teaser beim Autosave nicht anfassen)
+
+  // ─── Teaser-Medium: Auswahl aus den Kurs-Medien befüllen ─────────
 
   function updateTeaserPreview() {
     const sel = document.getElementById('settings-teaser');
@@ -946,6 +891,7 @@
         teaserMediaMap[m.id] = { url: m.url, mime_type: m.mime_type, media_type: m.media_type };
       }
       if (courseTeaserMediaId) sel.value = String(courseTeaserMediaId);
+      teaserLoaded = true;
     } catch (err) { /* Teaser-Auswahl ist optional */ }
     updateTeaserPreview();
   }
@@ -3969,4 +3915,65 @@
     window.atImportEnsure = () => importWidget.ensureLoaded();
   })();
   </script>
+{% endblock %}
+
+{% block extra_scripts %}
+{# AV (autosave-versions.js) wird erst in base.html nach course_content geladen #}
+<script>
+  // ─── Autosave + Versions-History (autosave-versions.js, entity_type "course") ──
+  // Wie bei Skript-/Folien-/Aufgaben-Editor: Änderungen werden automatisch
+  // gespeichert, 🕓 Versionen stellt frühere Stände wieder her.
+  const nameInput = document.getElementById('settings-name');
+  const shortInfoInput = document.getElementById('settings-short-info');
+  const teaserSelect = document.getElementById('settings-teaser');
+  let av = null;
+
+  window.courseDescEditor = createMdSplitView('settings-description-container', {
+    textareaId: 'settings-description',
+    toggleAnchor: 'settings-description-anchor',
+    storageKey: 'course-desc-panes-h',
+    bibliography: true,
+    onValueChange: () => av && av.onChange(),
+  });
+  const descriptionGet = () => courseDescEditor ? courseDescEditor.getValue() : document.getElementById('settings-description').value;
+
+  function avPayload() {
+    return {
+      name: nameInput.value.trim(),
+      short_info: shortInfoInput.value.trim().slice(0, 50),
+      description: descriptionGet().trim(),
+      teaser_media_id: teaserLoaded
+        ? (teaserSelect.value !== '' ? parseInt(teaserSelect.value, 10) : null)
+        : courseTeaserMediaId,
+    };
+  }
+
+  // Kurs-Header (Titel + Kurzinfo) mit dem gespeicherten Stand synchron halten
+  function syncCourseHeader(p) {
+    const h1El = document.getElementById('course-name');
+    const pEl = document.getElementById('course-subtitle');
+    if (h1El) h1El.textContent = p.name;
+    if (pEl) pEl.textContent = p.short_info || '';
+  }
+
+  av = AV.create({
+    entityType: 'course',
+    entityId: courseId,
+    getPayload: avPayload,
+    shouldSave: (p) => !!p.name,
+    onSaved: () => syncCourseHeader(avPayload()),
+    applyPayload: (p) => {
+      nameInput.value = p.name || '';
+      shortInfoInput.value = p.short_info || '';
+      if (courseDescEditor) courseDescEditor.setValue(p.description || '');
+      else document.getElementById('settings-description').value = p.description || '';
+      teaserSelect.value = p.teaser_media_id ? String(p.teaser_media_id) : '';
+      updateTeaserPreview();
+      syncCourseHeader(p);
+    },
+    hostEl: document.getElementById('av-course-slot'),
+  });
+  [nameInput, shortInfoInput].forEach((el) => el.addEventListener('input', () => av.onChange()));
+  teaserSelect.addEventListener('change', () => av.onChange());
+</script>
 {% endblock %}

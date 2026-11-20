@@ -12,6 +12,7 @@ import logging
 import shutil
 from datetime import datetime
 
+from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from config import MEDIA_DIR, SUBMISSION_DIR, VERSION_SNAPSHOT_DIR
@@ -75,6 +76,52 @@ def _delete_content_versions(
         if version.file_snapshot:
             snapshot_dirs.append(VERSION_SNAPSHOT_DIR / str(version.id))
         session.delete(version)
+
+
+COURSE_SETTING_FIELDS = ("name", "short_info", "description", "teaser_media_id")
+
+
+def apply_course_settings(session: Session, course: Course, fields: dict) -> None:
+    """Kurs-Grunddaten (name, short_info, description, teaser_media_id) setzen
+    + committen. Nur die in `fields` enthaltenen Schlüssel werden geändert;
+    teaser_media_id None = Teaser entfernen. Validierung → HTTPException 400."""
+    if "name" in fields:
+        name = str(fields["name"] or "").strip()
+        if not name:
+            raise HTTPException(400, "Titel darf nicht leer sein.")
+        course.name = name
+    if "description" in fields:
+        course.description = str(fields["description"] or "").strip()
+    if "short_info" in fields:
+        course.short_info = str(fields["short_info"] or "").strip()[:50]
+    if "teaser_media_id" in fields:
+        tid = fields["teaser_media_id"]
+        if tid is None:
+            course.teaser_media_id = None
+        else:
+            media = session.get(CourseMedia, int(tid))
+            if not media or media.deleted_at is not None or media.course_id != course.id:
+                raise HTTPException(400, "Teaser-Medium gehört nicht zu diesem Kurs.")
+            course.teaser_media_id = media.id
+    session.add(course)
+    session.commit()
+    session.refresh(course)
+
+
+def update_course_settings(
+    session: Session, user: User, course: Course, fields: dict, version_label: str = ""
+) -> str | None:
+    """Kurs-Einstellungen ändern + versionieren (Web-UI und MCP).
+
+    Gibt es noch keine Version, wird zuerst der Ausgangszustand gesichert
+    (ensure_baseline), damit der Zustand vor der ersten Änderung
+    wiederherstellbar ist. Danach: Änderung + Version des neuen Zustands
+    (nur, wenn sich etwas geändert hat). Rückgabe: Versionsname oder None."""
+    version_service.ensure_baseline(session, user, "course", course.id)
+    apply_course_settings(session, course, fields)
+    v = version_service.snapshot_current(
+        session, user, "course", course.id, name=version_label, skip_if_same_as_latest=True)
+    return v["name"] if v else None
 
 
 def soft_delete_course(session: Session, course: Course) -> str:
@@ -355,6 +402,7 @@ def hard_delete_course(session: Session, course: Course) -> str:
     for section in sections:
         session.delete(section)
     _delete_content_versions(session, "script_section", [s.id for s in sections], snapshot_dirs)
+    _delete_content_versions(session, "course", [course_id], snapshot_dirs)
     session.flush()
 
     # 2. Forum: Nachrichten → Read-States → Kanäle
