@@ -335,9 +335,23 @@ class RunJob:
     started_at: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     cancel: bool = False
     task: Any = None  # asyncio.Task des Laufs (zum sofortigen Abbrechen)
+    # Zeitmessung (für Anzeige "vergangen / noch ca."):
+    t_start: float = field(default_factory=time.monotonic)
+    t_end: Optional[float] = None
+    work_s: float = 0.0            # Summe der Dauer aller NEUEN Bewertungen
 
     def public(self) -> dict:
-        return {k: v for k, v in self.__dict__.items() if k not in ("cancel", "task")}
+        d = {k: v for k, v in self.__dict__.items()
+             if k not in ("cancel", "task", "t_start", "t_end", "work_s")}
+        new = self.done - self.skipped
+        avg = self.work_s / new if new else None
+        d["elapsed_s"] = round((self.t_end or time.monotonic()) - self.t_start)
+        d["avg_s"] = round(avg, 1) if avg else None
+        d["eta_s"] = round(avg * (self.total - self.done)) if avg and self.status == "running" else None
+        return d
+
+    def finish(self) -> None:
+        self.t_end = self.t_end or time.monotonic()
 
     def stop(self) -> None:
         """Sofort abbrechen — auch mitten in einem laufenden LLM-Aufruf."""
@@ -362,13 +376,16 @@ async def run_models(course_id: int, endpoints: list[tuple[str, dict]], runs: in
                 for run_no in range(1, runs + 1):
                     if job.cancel:
                         job.status, job.message = "cancelled", "Abgebrochen."
+                        job.finish()
                         return job
                     job.current = f"{name} · Antwort {item.id} · Lauf {run_no}"
                     if _already_done(session, item.id, name, run_no, prompt_version):  # type: ignore[arg-type]
                         job.done += 1
                         job.skipped += 1
                         continue
+                    t0 = time.monotonic()
                     r = await grade_item(llm, item, cfg, prompt)
+                    job.work_s += time.monotonic() - t0
                     session.add(StudyModelRating(item_id=item.id, model=name, run=run_no,  # type: ignore[arg-type]
                                                  prompt_version=prompt_version, **r))
                     session.commit()
@@ -379,6 +396,7 @@ async def run_models(course_id: int, endpoints: list[tuple[str, dict]], runs: in
                               else f"FEHLER: {r['error']}")
                     log(f"[{job.done}/{job.total}] {job.current}: {status} ({r['latency_ms']} ms)")
     job.status = "finished"
+    job.finish()
     job.current = ""
     job.message = f"Fertig: {job.done - job.skipped} neue Bewertungen, {job.skipped} übersprungen, {job.errors} Fehler."
     return job
@@ -418,10 +436,12 @@ def start_job(course_id: int, runs: int, endpoint_ids: Optional[list[int]] = Non
             _log.info("[Blind-Studie] %s", job.message)
         except asyncio.CancelledError:
             job.status, job.current = "cancelled", ""
+            job.finish()
             job.message = f"Abgebrochen nach {job.done} von {job.total}."
             _log.info("[Blind-Studie] %s", job.message)
         except Exception as e:  # pragma: no cover
             job.status, job.message = "failed", f"Fehler: {e}"
+            job.finish()
 
     job.task = asyncio.get_running_loop().create_task(_runner())
     return job

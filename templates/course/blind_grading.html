@@ -113,6 +113,7 @@
           <div id="run-bar" class="bg-purple-600 h-2 rounded-full transition-all" style="width:0%"></div>
         </div>
         <div id="run-text" class="text-xs text-gray-600 mt-1"></div>
+        <div id="run-time" class="text-xs text-gray-500 mt-0.5"></div>
       </div>
     </div>
   </details>
@@ -427,6 +428,19 @@
     $("run-text").textContent = running
       ? `${j.done} / ${j.total} · ${j.current}${j.errors ? ` · ${j.errors} Fehler` : ""}`
       : (j.message || j.status);
+    const parts = [];
+    if (j.elapsed_s != null) parts.push(`⏱ ${fmtDur(j.elapsed_s)} ${running ? "vergangen" : "gesamt"}`);
+    if (running) parts.push(j.eta_s != null ? `noch ca. ${fmtDur(j.eta_s)} (fertig gegen ${clockIn(j.eta_s)})` : "Restzeit wird nach der ersten Bewertung berechnet …");
+    if (j.avg_s != null) parts.push(`⌀ ${j.avg_s} s pro Bewertung`);
+    $("run-time").textContent = parts.join(" · ");
+  }
+  function fmtDur(s) {
+    s = Math.max(0, Math.round(s));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h ? `${h} h ${m} min` : (m ? `${m} min ${String(sec).padStart(2, "0")} s` : `${sec} s`);
+  }
+  function clockIn(s) {
+    return new Date(Date.now() + s * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
   }
   async function pollJob() {
     try {
