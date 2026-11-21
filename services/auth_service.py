@@ -311,6 +311,19 @@ async def get_current_user(
     return user
 
 
+async def get_optional_user(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> Optional[User]:
+    """Wie get_current_user, aber None statt 401 (Endpunkte mit Gast-Zugang, s. slide_invite_service)."""
+    token = request.cookies.get("access_token")
+    payload = decode_access_token(token) if token else None
+    user = session.get(User, payload.get("sub")) if payload and payload.get("sub") else None
+    if user:
+        set_current_user_id(user.id)
+    return user
+
+
 def require_global_admin():
     """
     Dependency-Factory: Prüft, ob der User global ADMIN ist.

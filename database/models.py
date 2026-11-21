@@ -1796,3 +1796,18 @@ class SlideAnnotationShare(SQLModel, table=True):
     shared: bool = Field(default=False)
     updated_at: datetime = Field(default_factory=datetime.now)
     updated_by: Optional[int] = Field(default=None)
+
+
+class SlideInvite(SQLModel, table=True):
+    """Einladungslink eines Decks für Externe ohne Account (Taste I in der Präsentation).
+
+    level: off (Link ungültig) | slides (nur Folien) | notes (Folien + Stift-/Whiteboard-/Laser-Notizen)."""
+
+    __tablename__ = "slide_invites"
+
+    deck_id: int = Field(primary_key=True)
+    token: str = Field(max_length=64, unique=True, index=True)
+    level: str = Field(default="notes", max_length=10)
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=datetime.now)
+    updated_by: Optional[int] = Field(default=None)

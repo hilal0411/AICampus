@@ -62,7 +62,7 @@ from database.models import (
     UserCourse,
     Submission,
 )
-from services.auth_service import get_current_user, hash_password, require_course_access
+from services.auth_service import get_current_user, get_optional_user, hash_password, require_course_access
 from services.grading_service import max_grading_seconds
 from services import analytics, media_service, import_service, preview_proxy, timeutil, notifications
 from services.media_service import sync_media_usages
@@ -73,7 +73,7 @@ from services.mc_service import (
     tutor_view as _mc_tutor_view,
 )
 from services import image_spec_service
-from services import slide_index_service
+from services import slide_index_service, slide_invite_service
 from services import upload_service
 from services.task_filter import multi_keyword_matches, parse_type_filter
 from services import trash_service
@@ -1765,15 +1765,38 @@ async def slides_deck_page(
     return templates.TemplateResponse("course/slides_edit.html", ctx)
 
 
+@app.get("/i/{token}", include_in_schema=False)
+async def invite_link(
+    token: str,
+    request: Request,
+    session: Session = Depends(get_session),
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Einladungslink (Taste I): Gast-Cookie setzen und auf die Präsentation weiterleiten."""
+    inv = slide_invite_service.by_token(session, token)
+    headers = {"Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
+    if inv is None:
+        return templates.TemplateResponse(
+            "invite_invalid.html", {"request": request, "page_title": "Link ungültig"},
+            status_code=404, headers=headers)
+    deck = session.get(CourseMaterial, inv.deck_id)
+    resp = RedirectResponse(f"/courses/{deck.course_id}/slides/{deck.id}/present", status_code=302, headers=headers)
+    if not slide_invite_service.is_member(session, user, deck.course_id):   # Mitglieder brauchen kein Gast-Cookie
+        resp.set_cookie(slide_invite_service.COOKIE, token, max_age=slide_invite_service.COOKIE_MAX_AGE,
+                        httponly=True, samesite="lax", secure=_public_base_url(request).startswith("https"))
+    return resp
+
+
 @app.get("/courses/{course_id}/slides/{deck_id}/present")
 async def slides_present_page(
     course_id: int,
     deck_id: int,
     request: Request,
     session: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_user),
 ):
-    """Präsentation (Reveal.js) / PDF-Export (mit ?print-pdf)."""
+    """Präsentation (Reveal.js) / PDF-Export (mit ?print-pdf). Gäste mit Einladungslink: Studi-Ansicht."""
+    guest = slide_invite_service.guest_for(request, session, user, course_id, deck_id)
     course = session.get(Course, course_id)
     if not course:
         raise HTTPException(404, "Kurs nicht gefunden.")
@@ -1781,27 +1804,29 @@ async def slides_present_page(
     if not deck or deck.course_id != course_id or deck.material_type != MaterialType.SLIDES:
         raise HTTPException(404, "Slide-Deck nicht gefunden.")
 
-    membership = session.exec(
-        select(UserCourse)
-        .where(UserCourse.user_id == user.id)
-        .where(UserCourse.course_id == course_id)
-    ).first()
-    is_admin = user.role == GlobalUserRole.ADMIN
-    if not membership and not is_admin:
-        raise HTTPException(403, "Du bist kein Mitglied dieses Kurses.")
-    role = membership.role_in_course if membership else None
-    is_tutor = is_admin or role in (CourseRole.PROF, CourseRole.TUTOR)
-    if not deck.is_visible and not is_tutor:
-        raise HTTPException(404, "Slide-Deck nicht gefunden.")
+    if guest:
+        role, is_admin, is_tutor = None, False, False
+    else:
+        membership = session.exec(
+            select(UserCourse)
+            .where(UserCourse.user_id == user.id)
+            .where(UserCourse.course_id == course_id)
+        ).first()
+        is_admin = user.role == GlobalUserRole.ADMIN
+        role = membership.role_in_course if membership else None
+        is_tutor = is_admin or role in (CourseRole.PROF, CourseRole.TUTOR)
+        if not deck.is_visible and not is_tutor:
+            raise HTTPException(404, "Slide-Deck nicht gefunden.")
 
     # Volleigenständige Seite (ohne Kurs-Tab-Leiste): Kontext manuell bauen
     ctx = {
         "request": request,
         "page_title": f"{deck.title} — Präsentation",
-        "current_user": _user_ctx(user, role.value if role else "ADMIN"),
-        "courses": _get_user_courses(user, session),
+        "current_user": None if guest else _user_ctx(user, role.value if role else "ADMIN"),
+        "courses": [] if guest else _get_user_courses(user, session),
         "selected_course_id": course_id,
         "is_admin": is_admin,
+        "is_guest": bool(guest),
         "course": {
             "id": course.id,
             "name": course.name,
@@ -2022,14 +2047,17 @@ def _with_applet_height_script(html: str) -> str:
 async def serve_media(
     course_id: int,
     filename: str,
+    request: Request,
     session: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_user),
 ):
     """Authentifizierter Medien-Versand (kein Static-Mount!).
 
     Zugriff für alle Kurs-Mitglieder. Wer ein Medium sehen darf, steuert
     die Sichtbarkeit des einbindenden Inhalts (Aufgabe/Skript/Slides).
+    Gäste mit Einladungslink: nur Medien, die im Deck vorkommen.
     """
+    guest = slide_invite_service.guest_for(request, session, user, course_id)
     if not re.fullmatch(r"[A-Za-z0-9._\-]+", filename):
         raise HTTPException(404, "Medium nicht gefunden.")
 
@@ -2039,14 +2067,8 @@ async def serve_media(
     if not media:
         raise HTTPException(404, "Medium nicht gefunden.")
 
-    if user.role != GlobalUserRole.ADMIN:
-        membership = session.exec(
-            select(UserCourse)
-            .where(UserCourse.user_id == user.id)
-            .where(UserCourse.course_id == course_id)
-        ).first()
-        if not membership:
-            raise HTTPException(403, "Du bist kein Mitglied dieses Kurses.")
+    if guest and not slide_invite_service.deck_uses_media(session, guest, filename):
+        raise HTTPException(404, "Medium nicht gefunden.")
 
     path = media_service.resolve_media_path(course_id, filename)
     if not path:

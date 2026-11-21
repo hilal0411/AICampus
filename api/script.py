@@ -34,8 +34,9 @@ from database.models import (
 from services import bibtex as bib
 from services import content_edits
 from services import fig_labels
+from services import slide_invite_service
 from services import version_service
-from services.auth_service import get_current_user, require_course_access
+from services.auth_service import get_current_user, get_optional_user, require_course_access
 from services.content_edits import ContentEditError, mask_code_blocks
 from services.llm_service import LLMService
 from services import media_service
@@ -642,9 +643,10 @@ def _process_refmap_chapter(
 @router.get("/courses/{course_id}/script-refmap")
 async def script_refmap(
     course_id: int,
+    request: Request,
     response: Response,
     session: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_user),
 ):
     """Live-berechnete Nummerierungs-Map für Querverweise (ohne DB-Speicherung).
 
@@ -694,15 +696,18 @@ async def script_refmap(
                    # Referenzen darauf als „Kap./Abb./… + geschlossenes Auge“
                    # (Hover: „Inhalt noch nicht freigegeben“) statt als ❓-Fehler.
     """
-    _check_member(user, session, course_id)
+    # Gäste (Einladungslink): wie Studierende, aber ohne eigene Punkte und ohne Kapitel-Titel/Sections
+    guest = slide_invite_service.guest_for(request, session, user, course_id)
+    if not guest:
+        _check_member(user, session, course_id)
     # Live-berechneter abgeleiteter Wert → niemals cachen (Browser/Proxy)
     response.headers["Cache-Control"] = "no-store"
     course = session.get(Course, course_id)
-    is_tutor = user.role == GlobalUserRole.ADMIN or (
+    is_tutor = not guest and (user.role == GlobalUserRole.ADMIN or (
         (m := _get_membership(session, user, course_id))
         is not None
         and m.role_in_course in (CourseRole.PROF, CourseRole.TUTOR)
-    )
+    ))
 
     q = select(ScriptSection).where(ScriptSection.course_id == course_id)
     if not is_tutor:
@@ -769,7 +774,7 @@ async def script_refmap(
     ).all():
         my_points = 0.0
         attempts_used = 0
-        if not is_tutor and task.id is not None:
+        if not is_tutor and not guest and task.id is not None:
             # Eigene Punkte: wie in der Aufgabenübersicht (my-points-Endpoint) —
             # letzte Abgabe, menschliche Bewertung schlägt LLM-Bewertung.
             subs = session.exec(
@@ -837,8 +842,8 @@ async def script_refmap(
         "mode": "edit" if is_tutor else "reading",
         "courseId": course_id,
         "tocVisible": course.toc_visible,
-        "chapterOrder": [str(s.id) for s in sections],
-        "chapters": chapters,
+        "chapterOrder": [] if guest else [str(s.id) for s in sections],
+        "chapters": {} if guest else chapters,
         "labels": labels,
         "hiddenLabels": hidden,
         "figures": figures,

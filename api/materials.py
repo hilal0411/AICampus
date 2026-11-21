@@ -27,8 +27,8 @@ from database.models import (
     User,
     UserCourse,
 )
-from services.auth_service import get_current_user, require_course_access
-from services import slide_index_service, trash_service
+from services.auth_service import get_current_user, get_optional_user, require_course_access
+from services import slide_index_service, slide_invite_service, trash_service
 from services import version_service
 from services.media_service import sync_media_usages
 from services.slides_service import SlideError, parse_slides, slide_count, strip_slide_notes
@@ -116,16 +116,20 @@ async def list_materials(
 async def get_material(
     course_id: int,
     material_id: int,
+    request: Request,
     session: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_user),
 ):
-    """Einzelnes Material inkl. Markdown-Content."""
-    _check_member(user, session, course_id)
+    """Einzelnes Material inkl. Markdown-Content (Gäste mit Einladungslink: nur ihr Deck)."""
+    guest = slide_invite_service.guest_for(request, session, user, course_id, material_id)
     material = _get_material(session, course_id, material_id)
-
-    is_tutor = _is_tutor(user, session, course_id)
-    if not material.is_visible and not is_tutor:
-        raise HTTPException(404, "Material nicht gefunden.")
+    if guest:
+        is_tutor = False   # Sprechernotizen bleiben draußen
+    else:
+        _check_member(user, session, course_id)
+        is_tutor = _is_tutor(user, session, course_id)
+        if not material.is_visible and not is_tutor:
+            raise HTTPException(404, "Material nicht gefunden.")
 
     d = _material_to_dict(material, include_content=True)
     if material.material_type == MaterialType.SLIDES and not is_tutor:

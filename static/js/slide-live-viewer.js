@@ -71,6 +71,7 @@
    *         selfUserId }
    * Pro Mount (Reveal-Instanz) aufrufen; baut die DOM-Teile neu (alte werden entfernt).
    */
+  let guestAutoFollowed = false;   // über Remounts hinweg: Gast folgt nur beim Öffnen automatisch
   function mount(opts) {
     const { reveal, root, tutor } = opts;
     const WHITE = opts.board === "whiteboard";   // Whiteboard: Filzstift statt Kreide
@@ -489,7 +490,19 @@
     });
 
     // ── WS-Ereignisse ────────────────────────────────────────────────
-    on("presence", () => { refreshUi(); goToFollowed(); render(); });
+    // Gast (Einladungslink): beim Öffnen automatisch dem Dozenten folgen, der zuerst live war (nur einmal)
+    function autoFollow() {
+      if (!opts.guest || guestAutoFollowed || followUid != null) return;
+      const others = L.presence.filter((e) => e.uid !== opts.selfUserId);
+      if (!others.length) return;
+      guestAutoFollowed = true;
+      const first = others.reduce((a, b) => ((b.since || 0) < (a.since || 0) ? b : a));
+      followUid = first.uid;
+      toast("Du folgst " + first.name);
+    }
+    const onPresence = () => { autoFollow(); refreshUi(); goToFollowed(); render(); };
+    on("presence", onPresence);
+    if (opts.guest && L.presence.length) onPresence();   // Presence kam schon vor der Viewer-Initialisierung
     on("share", (shared) => {
       if (!shared && !tutor) { cache.clear(); L.unloadAll(); }
       refreshUi(); render(); ensureLoaded();

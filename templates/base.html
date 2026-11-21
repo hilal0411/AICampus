@@ -35,7 +35,8 @@
     // Requests (z. B. Speaker-View: die Vorschau-Iframes laden nie). In Iframes gar keiner.
     window.aicampusStream = function () {
       if (window.self !== window.top) return null;
-      if (window._aicampusEs === undefined) {
+      {% if not current_user %}return null;   // Gäste/nicht eingeloggt: Stream ist login-pflichtig
+      {% endif %}if (window._aicampusEs === undefined) {
         try { window._aicampusEs = new EventSource("/api/notifications/stream"); } catch { window._aicampusEs = null; }
       }
       return window._aicampusEs;
