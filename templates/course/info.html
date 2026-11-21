@@ -26,6 +26,7 @@
   <div id="course-search-results" class="hidden mt-3 space-y-4"></div>
 </div>
 
+<div id="course-info" data-sig="{{ [teaser, course.description] | tojson | forceescape }}">
 {% if teaser or course.description %}
 <div class="max-w-3xl bg-white border border-gray-200 shadow-sm p-5 -mx-4 border-x-0 border-t-0 rounded-none sm:mx-auto sm:border-t sm:border-x sm:rounded-xl">
   {{ course_teaser(teaser, "mx-auto w-fit max-w-full overflow-hidden rounded-lg" ~ (" mb-5" if course.description else ""), "natural") }}
@@ -33,15 +34,51 @@
   <div id="course-description" class="markdown-preview"></div>
   {% endif %}
 </div>
+{% elif is_prof or is_admin %}
+<div class="max-w-3xl bg-white border border-gray-200 shadow-sm p-5 -mx-4 border-x-0 border-t-0 rounded-none sm:mx-auto sm:border-t sm:border-x sm:rounded-xl text-center text-sm text-gray-500">
+  Für diesen Kurs gibt es noch keine Beschreibung und keinen Teaser.
+  <a href="/courses/{{ course.id }}/settings" class="text-blue-600 hover:underline">In den Kurs-Einstellungen ergänzen →</a>
+</div>
 {% endif %}
+{% if course.description %}
+<script type="application/json" id="course-description-src">{{ course.description | tojson }}</script>
+<script>getCourseRefMap(); getCourseSlidesRefMap();  // Ref-Maps schon vor dem Seitenende anfordern (Beschreibung wartet darauf)</script>
+{% endif %}
+</div>
 {% endblock %}
 
 {% block extra_scripts %}
-{% if course.description %}
+<script src="{{ asset('js/content-live.js') }}"></script>
 <script>
-  renderMarkdown({{ course.description | tojson }}, document.getElementById('course-description'), { bibliography: true });
+  // Beschreibung (Markdown) rendern + Quiet-Live-Update: ändert sich der Kurs
+  // (Kurs-Einstellungen/MCP), wird die Seite im Hintergrund nachgeladen und
+  // nur Info-Karte + Kopfzeile ausgetauscht.
+  (() => {
+    const renderDescription = () => {
+      const el = document.getElementById('course-description');
+      const src = document.getElementById('course-description-src');
+      if (el && src) renderMarkdown(JSON.parse(src.textContent), el, { bibliography: true });
+    };
+    renderDescription();
+    aicampusWatchContent(courseId, async (data) => {
+      if (data.entity_type !== 'course') return;
+      try {
+        const res = await fetch(location.pathname, { credentials: 'same-origin' });
+        if (!res.ok) return;
+        const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+        for (const id of ['course-name', 'course-subtitle']) {
+          const n = doc.getElementById(id), o = document.getElementById(id);
+          if (n && o) o.textContent = n.textContent;
+        }
+        const n = doc.getElementById('course-info'), o = document.getElementById('course-info');
+        if (n && o && n.dataset.sig !== o.dataset.sig) {  // unverändert → kein Flackern (Teaser)
+          o.replaceWith(n);
+          renderDescription();
+        }
+      } catch (e) { /* Quiet-Update: Fehler ignorieren */ }
+    });
+  })();
 </script>
-{% endif %}
 <script>
 (() => {
   const input = document.getElementById('course-search');

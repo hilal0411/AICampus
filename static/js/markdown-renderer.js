@@ -1018,14 +1018,14 @@ async function renderMarkdown(text, targetElement, options = {}) {
 
   // Globale Label-Map für Querverweise (gecacht; null auf Nicht-Kurs-Seiten).
   // Keys sind kind-prefixed ("eq:test" ≠ "box:test"), s. script-refmap.
-  const refMap = await getCourseRefMap();
+  // Beide Ref-Maps parallel laden (statt nacheinander → ein Roundtrip weniger).
+  const [refMap, slidesRefMap] = await Promise.all([getCourseRefMap(), getCourseSlidesRefMap()]);
   const globalLabels = (refMap && refMap.labels) || {};
   const chapterRef = _chapterRef(refMap, sectionId);
   // Slide-Ref-Map: slide-eigene Labels → S-Nummern (fortlaufend über alle
   // Decks) + Link-Ziele (deckId/h/v). Immer holen (gecacht) — auch
   // Skript-/Aufgaben-Seiten dürfen per @fig:/@eq:/@code: auf Slide-Objekte
   // referenzieren.
-  const slidesRefMap = await getCourseSlidesRefMap();
   const slidesLabels = (slidesRefMap && slidesRefMap.labels) || {};
   const slidesMaxSFig = (slidesRefMap && slidesRefMap.maxSFig) || 0;
   const slidesMaxSEq = (slidesRefMap && slidesRefMap.maxSEq) || 0;

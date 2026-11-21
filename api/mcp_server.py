@@ -324,7 +324,8 @@ _MCP_INSTRUCTIONS = (
         "SVG-Dateien werden nicht rasterisiert, sondern als SVG-Applet "
         "gespeichert, Video-Dateien als Video-Medium). "
         "Als Prof: edit_course ändert Kurs-Titel, Kurzinfo, Beschreibung "
-        "(Markdown) und Teaser (einzelne Felder möglich). "
+        "(Markdown, auch stellenweise per description_edits) und Teaser "
+        "(einzelne Felder möglich). "
         "Übungsaufgaben: "
         "create_task (type 'text', 'mc', 'upload' oder 'extern' — Workspace-Aufgaben nur "
         "in der Kurs-Web-UI) und edit_task (bestehende Aufgaben, inkl. "
@@ -487,6 +488,8 @@ def _parse_focus_url(url: str):
         return course_id, "course", None, None
     if parts[0] == "script":
         return course_id, "script", None, None
+    if parts[0] == "info":
+        return course_id, "info", None, None
     if parts[0] == "slides":
         if len(parts) >= 2 and parts[1].isdigit():
             deck = int(parts[1])
@@ -529,6 +532,12 @@ def _focus_hint(page: str, entity_id: Optional[int], section: Optional[dict], ca
         return (f"Bearbeiten: edit_content (type='slide_deck', ref={entity_id}, …) — "
                 "Folien sind mit '---' getrennt; selection bzw. slide identifizieren "
                 "die Stelle.")
+    if page == "info":
+        return ("Info-Seite (Kursbeschreibung): aktuelle Beschreibung per course_overview "
+                "lesen, ändern mit edit_course (nur Professor): description_edits="
+                "[{\"op\": \"replace_span\", …}] für die markierte Stelle, description "
+                "für ein Neuschreiben — selection/selection_context identifiziert die "
+                "Stelle (gerenderter Text).")
     if page == "task" and entity_id:
         return f"Bearbeiten: edit_task (ref={entity_id})."
     if page == "applet" and entity_id:
@@ -545,7 +554,7 @@ async def get_user_focus(ctx: Context) -> str:
     sieht/öffnet/gerade gemacht hat („das hier“, „diesen Absatz“, „diese Folie“,
     „bitte kürze das“, „bitte formuliere das ein bisschen aus“, „die Stelle mit X“) —
     rufe immer ZUERST dieses Tool auf, statt zu raten oder zu suchen: Es
-    liefert die offene Seite (Skript/Slides/Aufgabe/Applet), das aktuelle
+    liefert die offene Seite (Info/Skript/Slides/Aufgabe/Applet), das aktuelle
     Kapitel (Skript) bzw. die aktuelle Folie (Slides inkl. Präsentationsmodus)
     und — falls der User Text markiert hat — die Markierung inkl.
     Umgebung. Danach bearbeiten: edit_content / edit_applet / edit_task
@@ -2851,6 +2860,7 @@ async def edit_course(
     name: Optional[str] = None,
     short_info: Optional[str] = None,
     description: Optional[str] = None,
+    description_edits: Optional[list[dict]] = None,
     teaser_media_id: Optional[int] = None,
     version_label: Optional[str] = None,
 ) -> str:
@@ -2862,6 +2872,17 @@ async def edit_course(
     - description: Kursbeschreibung im Info-Tab, AICampus-Markdown
       (markdown_manual; "" = leeren). Zum Ändern zuerst den aktuellen Wert
       aus course_overview lesen.
+    - description_edits: STELLENWEISE Edits an der Beschreibung (statt
+      komplettem Ersatz; nicht zusammen mit description) — gleiche Ops wie
+      edit_content (script_section), "heading" = existierende Heading,
+      wortgleich:
+        {"op": "replace_section", "heading": "## Ziele", "content": "…"}
+        {"op": "insert_after", "heading": "## Ziele", "content": "…"}
+        {"op": "delete_section", "heading": "## Altes"}
+        {"op": "replace_span", "old": "…", "new": "…"}   (für die meisten
+        Änderungen am einfachsten; "old" muss eindeutig vorkommen)
+      Fehlgeschlagene Edits werden als Warnung gemeldet, die übrigen
+      angewendet.
     - teaser_media_id: Medium-ID aus list_media (Bild/Video/Applet) als
       Kurs-Teaser; 0 = Teaser entfernen
 
@@ -2878,15 +2899,25 @@ async def edit_course(
             fields["name"] = name
         if short_info is not None:
             fields["short_info"] = short_info
+        course = session.get(Course, course_id)
+        warnings = None
         if description is not None:
+            if description_edits:
+                raise McpToolError("Entweder 'description' (Ersatz) ODER 'description_edits' angeben, nicht beides.")
             fields["description"] = description
+        elif description_edits:
+            try:
+                fields["description"], _applied, warnings = apply_content_edits(
+                    course.description or "", description_edits)
+            except ContentEditError as e:
+                raise McpToolError(str(e))
         if teaser_media_id is not None:
             fields["teaser_media_id"] = teaser_media_id or None  # 0 = entfernen
         if not fields:
             raise McpToolError(
-                "Nichts zu ändern: 'name', 'short_info', 'description' oder 'teaser_media_id' angeben."
+                "Nichts zu ändern: 'name', 'short_info', 'description', "
+                "'description_edits' oder 'teaser_media_id' angeben."
             )
-        course = session.get(Course, course_id)
         label = (version_label or "").strip()[:200] or "MCP Edit"
         try:
             version = course_service.update_course_settings(session, user, course, fields, label)
@@ -2901,6 +2932,7 @@ async def edit_course(
                 "teaser_media_id": course.teaser_media_id,
             },
             "changed": sorted(fields),
+            "warnings": warnings,
             "note": (
                 f"Automatisch angelegt: Version „{version}“ (neuer Zustand). Zustand vorher = "
                 "die Version davor (Rückgängig: list_versions + restore_version)."

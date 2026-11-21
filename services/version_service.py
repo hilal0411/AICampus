@@ -601,7 +601,8 @@ def _push_live_update(session: Session, entity_type: str, entity) -> None:
     """SSE-Live-Update: Version aus dem aktuellen Zustand angelegt/gespeichert
     → alle offenen Kurs-Seiten (MCP, Browser-Editor, LLM — gleicher Pfad)
     refetchen. Defensiv: push_content_updated ist selbst try/except umhüllt."""
-    course_id = getattr(entity, "course_id", None)
+    # Kurs-Einstellungen: der Kurs selbst ist das Element (kein course_id-Feld)
+    course_id = entity.id if entity_type == "course" else getattr(entity, "course_id", None)
     if course_id is None:
         return
     notifications.push_content_updated(session, int(course_id), entity_type, int(entity.id))
