@@ -22,6 +22,10 @@ Nachrichten (im Chat):
 - POST   /api/dm/chats/{id}/messages
 - POST   /api/dm/chats/{id}/read?up_to_id=N
 
+Emoji-Reaktionen (Messenger-Stil, Toggle):
+- POST   /api/dm/chats/{id}/messages/{message_id}/reactions  (Body {emoji})
+- GET    /api/dm/chats/{id}/messages/{message_id}/reactions
+
 User-Suche (für „Neuer Chat"):
 - GET    /api/users/search?q=
 """
@@ -43,10 +47,11 @@ from database.models import (
     DmGroupChatCreate,
     DmMessage,
     DmMessageCreate,
+    MessageReactionToggle,
     Notification,
     User,
 )
-from services import notifications
+from services import media_service, notifications, reactions
 from services.auth_service import get_current_user
 from services.timeutil import campus_date, utc_iso
 
@@ -115,7 +120,7 @@ def _chat_dict(
     last_msg: Optional[DmMessage],
     unread_count: int,
 ) -> dict[str, Any]:
-    is_group = len(members) > 2
+    is_group = chat.name is not None
     other_id = next((uid for uid in members if uid != viewer.id), None)
     other = users.get(other_id) if other_id else None
     last_sender = users.get(last_msg.user_id) if last_msg else None
@@ -131,7 +136,7 @@ def _chat_dict(
                 "id": uid,
                 "username": u.username if u else "unknown",
                 "name": u.name if u else "unknown",
-                "avatar": f"/avatars/{u.avatar.rsplit('/', 1)[-1]}" if u and u.avatar else None,
+                "avatar": media_service.avatar_url(u.avatar) if u else None,
             }
             for uid, u in ((uid, users.get(uid)) for uid in members)
         ],
@@ -139,7 +144,7 @@ def _chat_dict(
             "id": other.id,
             "username": other.username,
             "name": other.name,
-            "avatar": f"/avatars/{other.avatar.rsplit('/', 1)[-1]}" if other and other.avatar else None,
+            "avatar": media_service.avatar_url(other.avatar) if other else None,
         } if other and not is_group else None,
         "last_message": (
             {
@@ -267,8 +272,10 @@ def _ensure_member(session: Session, chat: DmChat, user_id: int) -> None:
 
 
 def _delete_chat(session: Session, chat: DmChat) -> None:
-    """Chat inkl. Nachrichten, Read-States + DM-Benachrichtigungen löschen."""
-    for m in session.exec(select(DmMessage).where(DmMessage.chat_id == chat.id)).all():
+    """Chat inkl. Nachrichten, Reaktionen, Read-States + DM-Benachrichtigungen löschen."""
+    msgs = session.exec(select(DmMessage).where(DmMessage.chat_id == chat.id)).all()
+    reactions.delete_reactions_for_messages(session, reactions.KIND_DM, [m.id for m in msgs])
+    for m in msgs:
         session.delete(m)
     for rs in session.exec(select(DmChatReadState).where(DmChatReadState.chat_id == chat.id)).all():
         session.delete(rs)
@@ -279,7 +286,12 @@ def _delete_chat(session: Session, chat: DmChat) -> None:
     session.delete(chat)
 
 
-def _message_dict(msg: DmMessage, sender: Optional[User], viewer: User) -> dict[str, Any]:
+def _message_dict(
+    msg: DmMessage,
+    sender: Optional[User],
+    viewer: User,
+    reactions_list: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
     return {
         "id": msg.id,
         "chat_id": msg.chat_id,
@@ -288,8 +300,9 @@ def _message_dict(msg: DmMessage, sender: Optional[User], viewer: User) -> dict[
         "user_id": msg.user_id,
         "username": sender.username if sender else "unknown",
         "name": sender.name if sender else "unknown",
-        "avatar": f"/avatars/{sender.avatar.rsplit('/', 1)[-1]}" if sender and sender.avatar else None,
+        "avatar": media_service.avatar_url(sender.avatar) if sender else None,
         "is_self": msg.user_id == viewer.id,
+        "reactions": reactions_list or [],
     }
 
 
@@ -316,7 +329,11 @@ def load_messages_payload(
         msgs = msgs[-DM_PAGE_SIZE:]
 
     users = _users_by_id(session, {m.user_id for m in msgs})
-    return [_message_dict(m, users.get(m.user_id), viewer) for m in msgs]
+    msg_reactions = reactions.load_reactions(session, reactions.KIND_DM, [m.id for m in msgs], viewer.id)
+    return [
+        _message_dict(m, users.get(m.user_id), viewer, reactions_list=msg_reactions.get(m.id))
+        for m in msgs
+    ]
 
 
 def latest_message_id(session: Session, chat_id: int) -> int:
@@ -444,9 +461,11 @@ async def rename_chat(
     session: Session = Depends(get_session),
     viewer: User = Depends(get_current_user),
 ):
-    """Chat umbenennen (nur der Ersteller)."""
+    """Chat umbenennen (nur der Ersteller, nur Gruppen)."""
     chat = _get_chat_or_404(session, chat_id)
     _require_membership(session, chat, viewer)
+    if chat.name is None:
+        raise HTTPException(400, "1:1-Chats können nicht umbenannt werden.")
     if chat.created_by != viewer.id:
         raise HTTPException(403, "Nur der Ersteller kann den Chat umbenennen.")
 
@@ -505,13 +524,15 @@ async def remove_chat_member(
 ):
     """Mitglied entfernen (nur Ersteller); sich selbst = Chat verlassen.
 
-    Verlässt der Ersteller eine Gruppe, an der noch jemand hängen bleibt,
-    wandert die Ersteller-Rolle auf das älteste verbleibende Mitglied über.
-    Sinkt die Mitgliederzahl auf unter 2, wird der Chat gelöscht
-    (Nachrichten und Read-States mit).
+    1:1-Chats (ohne Namen) sind unverlassbar. Verlässt der Ersteller eine
+    Gruppe, an der noch jemand hängen bleibt, wandert die Ersteller-Rolle
+    auf das älteste verbleibende Mitglied über. Sinkt die Mitgliederzahl
+    auf 0, wird der Chat gelöscht (Nachrichten und Read-States mit).
     """
     chat = _get_chat_or_404(session, chat_id)
     _require_membership(session, chat, viewer)
+    if chat.name is None:
+        raise HTTPException(400, "1:1-Chats können nicht verlassen werden.")
 
     if user_id != viewer.id and chat.created_by != viewer.id:
         raise HTTPException(403, "Nur der Ersteller kann Mitglieder entfernen.")
@@ -526,7 +547,7 @@ async def remove_chat_member(
     session.delete(row)
 
     remaining = [uid for uid in notifications.chat_member_ids(session, chat.id) if uid != user_id]
-    if len(remaining) < 2:
+    if not remaining:
         _delete_chat(session, chat)
     elif chat.created_by == user_id:
         # Ersteller-Rolle auf das älteste verbleibende Mitglied übertragen
@@ -538,7 +559,7 @@ async def remove_chat_member(
         if earliest:
             chat.created_by = earliest.user_id  # type: ignore[arg-type]
     session.commit()
-    return {"ok": True, "deleted": len(remaining) < 2}
+    return {"ok": True, "deleted": not remaining}
 
 
 # ─── Nachrichten (pro Chat) ────────────────────────────────────────
@@ -592,6 +613,55 @@ async def create_dm_message(
     return _message_dict(msg, viewer, viewer)
 
 
+def _get_dm_message(session: Session, chat: DmChat, message_id: int) -> DmMessage:
+    msg = session.exec(
+        select(DmMessage)
+        .where(DmMessage.id == message_id)
+        .where(DmMessage.chat_id == chat.id)
+    ).first()
+    if not msg:
+        raise HTTPException(404, "Nachricht nicht gefunden.")
+    return msg
+
+
+@router.post("/dm/chats/{chat_id}/messages/{message_id}/reactions")
+async def toggle_dm_message_reaction(
+    chat_id: int,
+    message_id: int,
+    data: MessageReactionToggle,
+    session: Session = Depends(get_session),
+    viewer: User = Depends(get_current_user),
+):
+    """Eigene Emoji-Reaktion auf die Nachricht setzen — oder entfernen, wenn sie
+    schon da ist (Toggle wie in Messengern). Liefert die neue Reaktionsliste."""
+    chat = _get_chat_or_404(session, chat_id)
+    _require_membership(session, chat, viewer)
+    msg = _get_dm_message(session, chat, message_id)
+    emoji = data.emoji.strip()
+    if not emoji:
+        raise HTTPException(400, "Emoji darf nicht leer sein.")
+
+    new_reactions = reactions.toggle_reaction(session, reactions.KIND_DM, msg.id, viewer.id, emoji)
+    session.commit()
+    notifications.push_dm_reaction(session, chat.id, msg.id)  # type: ignore[arg-type]
+    return {"message_id": msg.id, "reactions": new_reactions}
+
+
+@router.get("/dm/chats/{chat_id}/messages/{message_id}/reactions")
+async def get_dm_message_reactions(
+    chat_id: int,
+    message_id: int,
+    session: Session = Depends(get_session),
+    viewer: User = Depends(get_current_user),
+):
+    """Aktuelle Reaktionen der Nachricht (z. B. nach einem Live-Reaktions-Event)."""
+    chat = _get_chat_or_404(session, chat_id)
+    _require_membership(session, chat, viewer)
+    msg = _get_dm_message(session, chat, message_id)
+    all_reactions = reactions.load_reactions(session, reactions.KIND_DM, [msg.id], viewer.id)
+    return {"message_id": msg.id, "reactions": all_reactions.get(msg.id, [])}
+
+
 @router.post("/dm/chats/{chat_id}/read")
 async def mark_chat_read(
     chat_id: int,
@@ -634,7 +704,7 @@ async def search_users(
             "id": u.id,
             "username": u.username,
             "name": u.name,
-            "avatar": f"/avatars/{u.avatar.rsplit('/', 1)[-1]}" if u.avatar else None,
+            "avatar": media_service.avatar_url(u.avatar),
         }
         for u in users
         if u.id != viewer.id

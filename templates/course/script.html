@@ -15,6 +15,10 @@
   /* Etwas Luft, wenn per scrollIntoView (block: 'start') hingescrollt wird */
   mark.sq-mark { scroll-margin-top: 1.5rem; }
   .sq-thread { scroll-margin-top: 0.5rem; }
+  /* Anonym-Umschalten: 🎭-Overlay auf dem Avatar erscheint bei Hover über
+     Avatar, Name ODER Rolle (nur bei eigenen Fragen vorhanden) */
+  .sq-anon-avatar .sq-anon-avatar-overlay { opacity: 0; transition: opacity 120ms; }
+  .sq-anon-toggle:hover .sq-anon-avatar-overlay { opacity: 1; }
   /* Mobil: kein Vertikalabstand zwischen Tab-Leiste und Kapitelliste
      (mb-6 der Leiste → 0; entspricht Tailwind-sm-Grenze 640px) */
   @media (max-width: 639px) {
@@ -83,7 +87,8 @@
           title="Frage zum Skript stellen">?</button>
 
   <!-- Fragen-Dialog: eigene + alle Fragen, Composer mit Auswahl-Bezug, Markierungs-Modus -->
-  <div id="sq-dialog" class="hidden fixed bottom-24 right-6 z-40 w-[440px] max-w-[calc(100vw-2rem)] h-[70vh] max-h-[640px] bg-white rounded-2xl shadow-2xl border border-gray-200 flex flex-col overflow-clip">
+  <!-- bottom-28 = über dem "?"-FAB (bottom-10 + 56px) mit ~16px Abstand -->
+  <div id="sq-dialog" class="hidden fixed bottom-28 right-6 z-40 w-[440px] max-w-[calc(100vw-2rem)] h-[70vh] max-h-[640px] bg-white rounded-2xl shadow-2xl border border-gray-200 flex flex-col overflow-clip">
     <div class="flex items-center gap-2 px-4 py-2.5 border-b border-gray-100 bg-gray-50">
       <label class="flex items-center gap-1.5 cursor-pointer select-none shrink-0" title="Fragen im Skript markieren – ob eigene oder alle hängt von der Registerkarte ab">
         <span class="text-xs text-gray-600">Markierungen</span>
@@ -116,8 +121,14 @@
         <button id="sq-quote-clear" type="button" class="text-gray-400 hover:text-gray-600 leading-none" title="Auswahl entfernen">✕</button>
       </div>
       <div class="flex items-end gap-2">
-        <textarea id="sq-input" rows="2" maxlength="2000" placeholder="Frage… (Markdown & LaTeX)" class="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
-        <button id="sq-send" type="button" class="bg-blue-600 hover:bg-blue-700 text-white w-10 h-10 rounded-lg text-lg transition shrink-0" title="Frage stellen">➤</button>
+        <!-- Höhe = beiden Buttons rechts (40 + 6 + 40 px); wächst beim Tippen weiter -->
+        <textarea id="sq-input" rows="2" maxlength="2000" placeholder="Frage… (Markdown & LaTeX)" style="height:86px" class="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+        <div class="flex flex-col items-center gap-1.5 shrink-0">
+          <button id="sq-anon-chip" type="button" title="Frage anonym stellen" class="w-10 h-10 rounded-full border border-gray-300 bg-white flex items-center justify-center transition hover:bg-gray-50">
+            <span class="text-lg leading-none">👤</span>
+          </button>
+          <button id="sq-send" type="button" class="bg-blue-600 hover:bg-blue-700 text-white w-10 h-10 rounded-lg text-lg transition shrink-0" title="Frage stellen">➤</button>
+        </div>
       </div>
     </div>
   </div>
@@ -132,6 +143,14 @@
   const SQ_IS_TUTOR = {{ 'true' if is_tutor or is_admin else 'false' }};
   // Deep-Link /script/{section_id}: Kapitel aufklappen + #chapter-Hash nachtragen
   const SQ_OPEN_SECTION = {{ open_section_id or 'null' }};
+  // Kapitel (inkl. rollenabhängiger Nummer) + TOC-Sichtbarkeit: serverseitig
+  // eingebettet (der Server hat die Daten für diese Seite ohnehin geladen)
+  // → Karten, „Kap. N“-Chips und TOC-Header erscheinen im ersten Paint,
+  // ohne API-Runde. Die Refmap (Content-Scan, der teure Teil) bleibt lazy:
+  // TOC-Body, Objekt-Deep-Links und Kapitel-Rendering holen sie, das
+  // Nicht-blockierende Warmladen unten holt sie im Hintergrund.
+  const SQ_SECTIONS = {{ sections | tojson }};
+  const SQ_TOC_VISIBLE = {{ 'true' if toc_visible else 'false' }};
 
   function decodeHtml(text) {
     return text.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
@@ -919,6 +938,76 @@
   // Kein Drag-Handle und kein data-section-id → Sortable und die
   // Kapitel-Deep-Links ignorieren die Karte; sie wird immer an der
   // Spitze wieder eingefügt (auch nach Reorder).
+  //
+  // Initial-Load: sqBuildTocSkeleton() rendert sofort nur den Header — seine
+  // Sichtbarkeit (SQ_TOC_VISIBLE) ist ohne den Refmap-Content-Scan bekannt.
+  // Der Body (Sections/Figuren/…) wird beim ersten Aufklappen per
+  // sqBuildToc() geladen. sqBuildToc() ist danach zugleich der Rebuild-Pfad
+  // (Reorder, TOC-Auge, Live-Updates).
+
+  // Karten-HTML (Header + eingeklappter Body): shared Skeleton/Rebuild.
+  // Ganz analog zur Kapitel-Karte: Header-Zeile (Klick = ein-/ausklappen) +
+  // darunter (nur Tutor/Prof, im aufgeklappten Zustand) Toolbar rechtsbündig
+  // mit dem Auge — wie bei den Kapiteln (sq-toolbar).
+  // Kein overflow-hidden an der Card (wie bei den Kapiteln): es würde die
+  // Card zum Scroll-Container machen und den Sticky-Kapitel-Header einsperren.
+  // Aufbau exakt wie der Kapitel-Header, damit „Inhaltsverzeichnis" am selben
+  // x-Startpunkt steht wie die Kapitel-Titel: [Tutor: 20-px-Platzhalter für das
+  // Drag-Handle] + titlewrap (Icon w-12 = Chip w-12, gap-2) + Chevron.
+  function sqTocCardHtml(tocVisible) {
+    return '<button type="button" class="sq-toc-toggle sq-chapter-header w-full flex items-center gap-3 px-6 py-4 text-left hover:bg-gray-50 transition">' +
+      (SQ_IS_TUTOR ? '<span class="w-5 flex-shrink-0" aria-hidden="true"></span>' : '') +
+      '<span class="sq-toc-titlewrap flex items-center gap-2 min-w-0 flex-1"><span class="w-12 text-xl text-center flex-shrink-0" aria-hidden="true">📑</span><span class="text-lg font-semibold text-blue-600 truncate">Inhaltsverzeichnis</span>' +
+      (SQ_IS_TUTOR && !tocVisible ? '<span class="sq-hidden-badge px-1.5 py-0.5 rounded text-[10px] font-bold bg-gray-200 text-gray-500 shrink-0">versteckt</span>' : '') +
+      '</span>' +
+      '<svg class="sq-toc-chevron h-5 w-5 text-gray-400 flex-shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
+      '</button>' +
+      '<div class="script-toc-body hidden px-6 pb-5 border-t border-gray-100">' +
+      (SQ_IS_TUTOR
+        ? '<div class="sq-toolbar flex items-center gap-2 pt-4 pb-2"><span class="flex-1"></span>' +
+          '<button type="button" class="sq-toc-eye p-1.5 rounded hover:bg-gray-100 transition ' + (tocVisible ? 'text-gray-400 hover:text-blue-600' : 'text-gray-300') + '" title="' + (tocVisible ? 'Inhaltsverzeichnis für Studierende verstecken' : 'Inhaltsverzeichnis für Studierende einblenden') + '">' + sqEyeIcon(tocVisible) + '</button></div>'
+        : '') +
+      '</div>';
+  }
+
+  // TOC-Karte sofort ohne Refmap einbauen: Header + „Wird geladen…" im
+  // eingeklappten Body. Student sieht die Karte nur, wenn das TOC
+  // freigeschaltet ist (wie beim Rebuild in sqBuildToc).
+  function sqBuildTocSkeleton() {
+    const container = document.getElementById('script-reading');
+    if (container.querySelector('.script-toc-card')) return;
+    if (!SQ_SECTIONS.length) return;
+    if (!SQ_IS_TUTOR && !SQ_TOC_VISIBLE) return;
+    const card = document.createElement('div');
+    card.className = 'script-toc-card bg-white border border-gray-200 shadow-sm -mx-4 border-x-0 border-t-0 rounded-none sm:mx-0 sm:border-t sm:border-x sm:rounded-xl overflow-clip';
+    card.innerHTML = sqTocCardHtml(SQ_TOC_VISIBLE);
+    const body = card.querySelector('.script-toc-body');
+    const p = document.createElement('p');
+    p.className = 'text-gray-400 text-sm py-0.5';
+    p.textContent = 'Wird geladen…';
+    body.appendChild(p);
+    sqAttachTocToggle(card);
+    container.prepend(card);
+  }
+
+  // Header-Klick: lokales Ein-/Ausklappen (Chevron). Die Studierende-
+  // Sichtbarkeit steuert nur das Auge (Backend-Flag, analog zu den Kapiteln).
+  // Beim ersten Aufklappen (Body noch ohne data-loaded) füllt sqBuildToc()
+  // den Body — der Expanded-Zustand wird dabei übernommen (der Body ist zu
+  // dem Zeitpunkt bereits sichtbar).
+  function sqAttachTocToggle(card) {
+    const body = card.querySelector('.script-toc-body');
+    const chevron = card.querySelector('.sq-toc-chevron');
+    card.querySelector('.sq-toc-toggle').addEventListener('click', () => {
+      const willExpand = body.classList.contains('hidden');
+      body.classList.toggle('hidden');
+      chevron.style.transform = body.classList.contains('hidden') ? '' : 'rotate(180deg)';
+      if (willExpand && !body.hasAttribute('data-loaded')) sqBuildToc();
+    });
+    const tocEye = card.querySelector('.sq-toc-eye');
+    if (tocEye) tocEye.addEventListener('click', () => sqToggleTocVisibility());
+  }
+
   async function sqBuildToc() {
     const container = document.getElementById('script-reading');
     const old = container.querySelector('.script-toc-card');
@@ -927,57 +1016,31 @@
     const oldBody = old ? old.querySelector('.script-toc-body') : null;
     // Initialer Load (keine Vorgänger-Karte): TOC eingeklappt; Rebuilds halten den Zustand
     const wasCollapsed = oldBody ? oldBody.classList.contains('hidden') : true;
-    if (old) old.remove();
     const refMap = await getCourseRefMap();
+    // Refmap nicht da (z. B. Fetch-Fehler) → alte Karte (Skeleton) bleibt stehen
     if (!refMap || !refMap.chapters) return;
     // TOC-Sichtbarkeit für Studierende (Backend-Flag; robust gegen alte Caches ohne Feld)
     const tocVisible = refMap.tocVisible !== false;
-    // Student: bei verstecktem TOC gar keine TOC-Karte; Tutor/Prof sieht es immer
-    if (!SQ_IS_TUTOR && !tocVisible) return;
     // Display-Reihenfolge aus chapterOrder — Object.keys(refMap.chapters) geht
     // NICHT: JSON.parse sortiert numerische Keys ("5","6","7") immer aufsteigend!
     const ids = (Array.isArray(refMap.chapterOrder) && refMap.chapterOrder.length)
       ? refMap.chapterOrder
       : Object.keys(refMap.chapters);
-    if (!ids.length) return;
-
+    // Student: bei verstecktem TOC gar keine TOC-Karte (Tutor/Prof sieht es
+    // immer); keine Kapitel → ebenfalls keine Karte
+    if ((!SQ_IS_TUTOR && !tocVisible) || !ids.length) {
+      if (old) old.remove();
+      return;
+    }
+    if (old) old.remove();
     const card = document.createElement('div');
     card.className = 'script-toc-card bg-white border border-gray-200 shadow-sm -mx-4 border-x-0 border-t-0 rounded-none sm:mx-0 sm:border-t sm:border-x sm:rounded-xl overflow-clip';
-    // Ganz analog zur Kapitel-Karte: Header-Zeile (Klick = ein-/ausklappen) +
-    // darunter (nur Tutor/Prof, im aufgeklappten Zustand) Toolbar rechtsbündig
-    // mit dem Auge — wie bei den Kapiteln (sq-toolbar).
-    // Kein overflow-hidden an der Card (wie bei den Kapiteln): es würde die
-    // Card zum Scroll-Container machen und den Sticky-Header einsperren.
-    // Aufbau exakt wie der Kapitel-Header, damit „Inhaltsverzeichnis" am selben
-    // x-Startpunkt steht wie die Kapitel-Titel: [Tutor: 20-px-Platzhalter für das
-    // Drag-Handle] + titlewrap (Icon w-12 = Chip w-12, gap-2) + Chevron.
-    card.innerHTML =
-      '<button type="button" class="sq-toc-toggle sq-chapter-header w-full flex items-center gap-3 px-6 py-4 text-left hover:bg-gray-50 transition">' +
-      (SQ_IS_TUTOR ? '<span class="w-5 flex-shrink-0" aria-hidden="true"></span>' : '') +
-      '<span class="sq-toc-titlewrap flex items-center gap-2 min-w-0 flex-1"><span class="w-12 text-xl text-center flex-shrink-0" aria-hidden="true">📑</span><span class="text-lg font-semibold text-blue-600 truncate">Inhaltsverzeichnis</span>' +
-      (SQ_IS_TUTOR && !tocVisible ? '<span class="sq-hidden-badge px-1.5 py-0.5 rounded text-[10px] font-bold bg-gray-200 text-gray-500 shrink-0">versteckt</span>' : '') +
-      '</span>' +
-      '<svg class="sq-toc-chevron h-5 w-5 text-gray-400 flex-shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>' +
-      '</button>' +
-      '<div class="script-toc-body px-6 pb-5 border-t border-gray-100">' +
-      (SQ_IS_TUTOR
-        ? '<div class="sq-toolbar flex items-center gap-2 pt-4 pb-2"><span class="flex-1"></span>' +
-          '<button type="button" class="sq-toc-eye p-1.5 rounded hover:bg-gray-100 transition ' + (tocVisible ? 'text-gray-400 hover:text-blue-600' : 'text-gray-300') + '" title="' + (tocVisible ? 'Inhaltsverzeichnis für Studierende verstecken' : 'Inhaltsverzeichnis für Studierende einblenden') + '">' + sqEyeIcon(tocVisible) + '</button></div>'
-        : '') +
-      '</div>';
+    card.innerHTML = sqTocCardHtml(tocVisible);
     const body = card.querySelector('.script-toc-body');
     const chevron = card.querySelector('.sq-toc-chevron');
-    // Header-Klick = lokales Ein-/Ausklappen (Chevron). Die Studierende-Sichtbarkeit
-    // steuert nur das Auge (Backend-Flag, analog zu den Kapiteln).
     body.classList.toggle('hidden', wasCollapsed);
     chevron.style.transform = wasCollapsed ? '' : 'rotate(180deg)';
-    const collapseToc = () => {
-      body.classList.toggle('hidden');
-      chevron.style.transform = body.classList.contains('hidden') ? '' : 'rotate(180deg)';
-    };
-    card.querySelector('.sq-toc-toggle').addEventListener('click', collapseToc);
-    const tocEye = card.querySelector('.sq-toc-eye');
-    if (tocEye) tocEye.addEventListener('click', () => sqToggleTocVisibility());
+    sqAttachTocToggle(card);
 
     const subHead = (text) => {
       const d = document.createElement('div');
@@ -991,11 +1054,11 @@
     // (die Kapitel-Seite registriert ihre eigenen Zitate selbst). Xrefs
     // (@eq:…/@fig:…) als TEXT ohne Link (die Zeile ist selbst ein <a> —
     // verschachtelte Anker sind ungültig): xrefTextHtml zeigt dieselbe
-    // Anzeige wie im Dokument (Gl. N / Abb. N / Kap. N / ❓).
+    // Anzeige wie im Dokument (Gl. N / Abb. N / Kap. N / Lock-Marker / ❓).
     const capCtx = {
       refMap, citedRefs: null,
       hrefFor: (label) => '#ref-' + label,
-      xrefFor: (kind, label) => xrefTextHtml(kind, label, refMap.labels),
+      xrefFor: (kind, label) => xrefTextHtml(kind, label, refMap.labels, refMap.hiddenLabels),
     };
     // Link mit Math/Zitationen/Xrefs im Titel: Präfix (Nummer) als Text,
     // Titel via renderCaptionRef (LaTeX $…$ → gerenderte Formel + @cite/… →
@@ -1103,6 +1166,7 @@
       }
     }
 
+    body.setAttribute('data-loaded', '1');
     container.prepend(card);
     sqUpdateChapterNumbers();
   }
@@ -1226,11 +1290,19 @@
 
     const titleWrap = document.createElement("span");
     titleWrap.className = "sq-title-wrap flex items-center gap-2 min-w-0 flex-1";
-    // Kapitelnummer (rollenabhängig; wird von sqUpdateChapterNumbers() gefüllt).
+    // Kapitelnummer (rollenabhängig): beim Initial-Load direkt aus SQ_SECTIONS
+    // (serverseitig eingebettet) → sofort sichtbar, kein Refmap-Warten. Bei
+    // Live-Neuanlagen (sqLiveCreateSection) fehlt sie noch → hidden, bis
+    // sqUpdateChapterNumbers() sie per Refmap füllt.
     // Fixe Breite w-12 → Titelanfang ist über alle Kapitel hinweg gleich (und
     // stimmt mit dem TOC-Icon-Platzhalter überein).
     const chapNum = document.createElement("span");
-    chapNum.className = "sq-chap-num hidden w-12 inline-flex items-center justify-center py-0.5 rounded text-[10px] font-bold bg-gray-100 text-gray-400 shrink-0";
+    chapNum.className = "sq-chap-num w-12 inline-flex items-center justify-center py-0.5 rounded text-[10px] font-bold bg-gray-100 text-gray-400 shrink-0";
+    if (s.num != null) {
+      chapNum.textContent = "Kap. " + s.num;
+    } else {
+      chapNum.classList.add("hidden");
+    }
     titleWrap.appendChild(chapNum);
     const title = document.createElement("span");
     title.className = "sq-title text-lg font-semibold text-blue-600";
@@ -1300,51 +1372,54 @@
   }
 
 
-  async function loadScript() {
+  // Karten + „Kap. N“-Chips + TOC-Header aus den serverseitig eingebetteten
+  // Daten (SQ_SECTIONS) bauen — synchron, also im ersten Paint, ohne API-
+  // Runde (der Server hat die Liste für diese Seite ohnehin geladen). Die
+  // Refmap (Content-Scan) ist hier nicht nötig: Kapitelnummern sind rein
+  // positionsbasiert, der TOC-Body lädt lazy beim ersten Aufklappen.
+  function loadScript() {
     const container = document.getElementById('script-reading');
-    try {
-      const res = await fetch(`/api/courses/${courseId}/script-sections`, { credentials: "same-origin" });
-      if (!res.ok) throw new Error("Nicht geladen");
-      const sections = await res.json();
-      container.innerHTML = "";
+    const sections = SQ_SECTIONS;
+    container.innerHTML = "";
 
-      if (!sections.length) {
-        // Nur Hinweistext; das neue Kapitel wird per Button unter der Liste erstellt.
-        // (sq-empty-state: wird von sqAddNewSection() beim Erstellen entfernt)
-        if (SQ_IS_TUTOR) {
-          container.innerHTML =
-            '<div class="sq-empty-state text-center py-6">' +
-            '<div class="text-4xl mb-3">📖</div>' +
-            '<p class="text-gray-500 text-sm">Noch keine Kapitel im Skript.</p>' +
-            '</div>';
-        } else {
-          container.innerHTML = '<p class="text-gray-400 text-sm">Noch keine Kapitel freigeschaltet.</p>';
-        }
-        return;
+    if (!sections.length) {
+      // Nur Hinweistext; das neue Kapitel wird per Button unter der Liste erstellt.
+      // (sq-empty-state: wird von sqAddNewSection() beim Erstellen entfernt)
+      if (SQ_IS_TUTOR) {
+        container.innerHTML =
+          '<div class="sq-empty-state text-center py-6">' +
+          '<div class="text-4xl mb-3">📖</div>' +
+          '<p class="text-gray-500 text-sm">Noch keine Kapitel im Skript.</p>' +
+          '</div>';
+      } else {
+        container.innerHTML = '<p class="text-gray-400 text-sm">Noch keine Kapitel freigeschaltet.</p>';
       }
-
-      for (const s of sections) {
-        const card = buildSectionCard(s);
-        container.appendChild(card);
-        // Toolbar erst nach dem Einbau befüllen (querySelector braucht den DOM-Pfad)
-        sqSetNormalToolbar(card);
-      }
-
-      if (SQ_IS_TUTOR) initSortable();
-      await sqBuildToc();
-      handleChapterHash();
-      handleObjectHash();
-      handleSectionHash();
-      handleQuestionHash();
-      // Deep-Link /script/{section_id} (ohne Hash): Hash nachtragen, damit die
-      // URL teilbar bleibt, und das Kapitel anfahren (Expand + Scroll).
-      if (SQ_OPEN_SECTION != null && !location.hash) {
-        history.replaceState(null, "", location.pathname + "#chapter-" + SQ_OPEN_SECTION);
-        handleChapterHash();
-      }
-    } catch (e) {
-      container.innerHTML = '<p class="text-red-500 text-sm">Fehler beim Laden des Skripts.</p>';
+      return;
     }
+
+    for (const s of sections) {
+      const card = buildSectionCard(s);
+      container.appendChild(card);
+      // Toolbar erst nach dem Einbau befüllen (querySelector braucht den DOM-Pfad)
+      sqSetNormalToolbar(card);
+    }
+
+    if (SQ_IS_TUTOR) initSortable();
+    // TOC-Header sofort (ohne Refmap); der Body lädt beim ersten Aufklappen
+    sqBuildTocSkeleton();
+    handleChapterHash();
+    handleObjectHash();
+    handleSectionHash();
+    handleQuestionHash();
+    // Deep-Link /script/{section_id} (ohne Hash): Hash nachtragen, damit die
+    // URL teilbar bleibt, und das Kapitel anfahren (Expand + Scroll).
+    if (SQ_OPEN_SECTION != null && !location.hash) {
+      history.replaceState(null, "", location.pathname + "#chapter-" + SQ_OPEN_SECTION);
+      handleChapterHash();
+    }
+    // Refmap (Content-Scan, der teure Teil) nicht blockierend warmladen:
+    // beim ersten Aufklappen von TOC/Kapitel ist sie dann schon gecacht.
+    getCourseRefMap();
   }
 
   // ─── Deep-Link: #chapter-{id} → Kapitel aufklappen und dazu scrollen ───
@@ -1506,6 +1581,22 @@
     sqLiveFlash(card);
   }
 
+  // Kapitel per MCP umsortiert → Karten still umhängen (Reihenfolge vom Server),
+  // Kapitelnummern/TOC/Refmap aktualisieren. Karten behalten ihren Zustand.
+  async function sqLiveReorderSections() {
+    const container = document.getElementById('script-reading');
+    if (container.querySelector('[data-new]')) return; // Neukapitel in Arbeit
+    const res = await fetch(`/api/courses/${courseId}/script-sections`, { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const sections = await res.json();
+    const cur = [...container.querySelectorAll('.script-chapter-card[data-section-id]')].map((c) => c.getAttribute('data-section-id'));
+    const want = sections.map((x) => String(x.id)).filter((id) => cur.includes(id));
+    if (cur.join() === want.join()) return;
+    want.forEach((id) => container.appendChild(container.querySelector(`.script-chapter-card[data-section-id="${id}"]`)));
+    await refreshCourseRefMap();
+    sqBuildToc();
+  }
+
   // Quelle oder Aufgabe angelegt/geändert/gelöscht (UI, anderer Tab oder MCP):
   // gecachte Refmap neu laden und alle sichtbaren Previews neu rendern,
   // damit @cite:/@task: sofort auflöst (kein Reload).
@@ -1554,6 +1645,7 @@
       return;
     }
     if (data.entity_type !== 'script_section') return;
+    if (data.origin_type === 'reorder') { await sqLiveReorderSections(); return; }
     const force = data.origin_type === 'applet';
     if (await sqLiveEditSection(data.entity_id, force)) return;
     await sqLiveCreateSection(data.entity_id);
@@ -1597,7 +1689,9 @@
     const size = sizeCls || 'w-8 h-8';
     if (u.avatar) return `<img src="${u.avatar}" alt="" class="${size} rounded-full object-cover shrink-0">`;
     const isLLM = u.role === 'LLM';
-    return `<div class="${size} rounded-full ${isLLM ? 'bg-purple-100' : 'bg-gray-200'} flex items-center justify-center shrink-0 text-sm">${isLLM ? '🤖' : '👤'}</div>`;
+    // Emoji groß genug, dass es die Scheibe wie ein Foto füllt
+    const emojiCls = size === 'w-7 h-7' ? 'text-base' : 'text-lg';
+    return `<div class="${size} rounded-full ${isLLM ? 'bg-purple-100' : 'bg-gray-200'} flex items-center justify-center shrink-0 ${emojiCls}">${isLLM ? '🤖' : '👤'}</div>`;
   }
 
   // Status-Chip: für Fragesteller/Staff ein Dropdown (offen / behandelt),
@@ -1665,11 +1759,31 @@
     const jumpable = !!(q.quote && q.section_id != null);
     const jumpCls = jumpable ? ' cursor-pointer transition' : '';
     const jumpTitle = jumpable ? ' title="Zur Stelle im Skript springen"' : '';
+    // Anonyme Frage: für alle (auch die/der Autor:in — deren Payload hat
+    // noch die echten Daten) 👤-Avatar + „anonym". Umschaltbar nur von der/
+    // dem Autor:in selbst: Hover über Avatar, Name ODER Rolle blendet ein
+    // 🎭-Overlay auf dem Avatar ein, Klick wechselt.
+    const isAnon = !!q.student.anonymous;
+    const avatarHtml = sqAvatarHtml(isAnon ? { avatar: null, role: 'STUDENT' } : q.student, 'w-8 h-8');
+    // Eigene Frage: kein title auf dem Namen (sonst würde der Klarnamen
+    // als Tooltip doppelte angezeigt) — der Wrapper-Title „Anonymisieren
+    // — Name ausblenden" gilt für Avatar, Name und Rolle.
+    const nameHtml = isAnon
+      ? '<span class="text-sm font-semibold text-gray-500 min-w-0 truncate">anonym</span>'
+      : `<span class="text-sm font-semibold text-gray-800 min-w-0 truncate"${q.student.can_toggle_anonymous ? '' : ` title="${sqEscapeHtml(q.student.name)}"`}>${sqEscapeHtml(q.student.name)}</span>`;
+    const chipHtml = isAnon
+      ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-gray-100 text-gray-500 shrink-0">anonym</span>'
+      : `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${roleClass} shrink-0">${sqEscapeHtml(q.student.role)}</span>`;
+    let identityHtml;
+    if (q.student.can_toggle_anonymous) {
+      const t = isAnon ? 'Deanonymisieren — Name wieder sichtbar machen' : 'Anonymisieren — Name ausblenden';
+      identityHtml = `<div class="sq-anon-toggle flex items-center gap-2 cursor-pointer select-none" data-id="${q.id}" title="${t}"><div class="sq-anon-avatar relative shrink-0">${avatarHtml}<div class="sq-anon-avatar-overlay absolute inset-0 rounded-full bg-black/50 flex items-center justify-center text-sm">🎭</div></div>${nameHtml}${chipHtml}</div>`;
+    } else {
+      identityHtml = `${avatarHtml}${nameHtml}${chipHtml}`;
+    }
     el.innerHTML = `
-      <div class="flex items-center gap-2">
-        ${sqAvatarHtml(q.student, 'w-7 h-7')}
-        <span class="text-sm font-semibold text-gray-800 min-w-0 truncate" title="${sqEscapeHtml(q.student.name)}">${sqEscapeHtml(q.student.name)}</span>
-        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${roleClass} shrink-0">${sqEscapeHtml(q.student.role)}</span>
+      <div class="flex items-center gap-2 flex-wrap">
+        ${identityHtml}
         ${sqStatusBadge(q)}
         <span class="text-[11px] text-gray-400 ml-auto shrink-0">${sqTimeLabel(q.created_at)}</span>
         ${q.can_delete ? `<button type="button" class="sq-delete opacity-0 group-hover:opacity-100 text-gray-300 hover:text-red-500 transition text-sm leading-none shrink-0" data-id="${q.id}" title="Frage löschen">✕</button>` : ''}
@@ -1680,7 +1794,7 @@
       <div class="sq-responses"></div>
       <div class="mt-2 flex items-center gap-2">
         <textarea rows="1" maxlength="8000" placeholder="Antwort… (Markdown & LaTeX)" class="sq-answer-input flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-1.5 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
-        <button type="button" class="sq-answer-send text-blue-600 hover:text-blue-800 text-sm font-semibold shrink-0" data-id="${q.id}">Senden</button>
+        <button type="button" class="sq-answer-send shrink-0 w-9 h-9 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-lg flex items-center justify-center transition" data-id="${q.id}" title="Antwort senden">➤</button>
       </div>
     `;
     // Frage: Markdown + LaTeX (breaks: Zeilenumbrüche bleiben erhalten);
@@ -1725,11 +1839,12 @@
     el.className = 'sq-thread bg-white rounded-xl border border-blue-200 p-3';
     el.dataset.sqId = tempId;
     const roleClass = SQ_ROLE_STYLES[sqMe.role] || 'bg-gray-100 text-gray-600';
+    const isAnon = sqAnonOn();
     el.innerHTML = `
       <div class="flex items-center gap-2 flex-wrap">
-        ${sqAvatarHtml(sqMe, 'w-7 h-7')}
-        <span class="text-sm font-semibold text-gray-800">${sqEscapeHtml(sqMe.name)}</span>
-        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${roleClass}">${sqEscapeHtml(sqMe.role)}</span>
+        ${isAnon ? sqAvatarHtml({ avatar: null, role: 'STUDENT' }, 'w-8 h-8') : sqAvatarHtml(sqMe, 'w-8 h-8')}
+        <span class="text-sm font-semibold ${isAnon ? 'text-gray-500' : 'text-gray-800'}">${isAnon ? 'anonym' : sqEscapeHtml(sqMe.name)}</span>
+        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${isAnon ? 'bg-gray-100 text-gray-500' : roleClass}">${isAnon ? 'anonym' : sqEscapeHtml(sqMe.role)}</span>
         <span class="text-[11px] text-gray-400 ml-auto shrink-0">gerade eben</span>
       </div>
       ${selection && selection.quote ? `<div class="mt-2 bg-yellow-50 border-l-4 border-yellow-300 rounded-r-lg px-2.5 py-1.5 text-xs text-gray-600 break-words">📖 „${sqEscapeHtml(selection.quote)}“${selection.sectionTitle ? ` <span class="text-gray-400">— ${sqEscapeHtml(selection.sectionTitle)}</span>` : ''}</div>` : ''}
@@ -1749,7 +1864,7 @@
     const question = input.value.trim();
     if (!question) return;
     input.value = '';
-    input.style.height = 'auto';
+    input.style.height = '86px';
 
     const list = document.getElementById('sq-body-mine');
     const tempId = 'temp-' + Date.now();
@@ -1770,6 +1885,7 @@
           quote: sqSelection && sqSelection.quote ? sqSelection.quote : '',
           quote_ctx: sqSelection && sqSelection.quoteCtx ? sqSelection.quoteCtx : null,
           quote_off: sqSelection && sqSelection.quoteOff ? sqSelection.quoteOff : 0,
+          is_anonymous: sqAnonOn(),
         }),
       });
       if (!res.ok) {
@@ -1827,6 +1943,30 @@
       }
     });
     container.addEventListener('click', async (e) => {
+      const anonBtn = e.target.closest('.sq-anon-toggle');
+      if (anonBtn) {
+        const qid = anonBtn.dataset.id;
+        const q = sqData.find((x) => String(x.id) === qid);
+        if (!q) return;
+        const next = !q.student.anonymous;
+        try {
+          const res = await fetch('/api/script-questions/' + qid, {
+            method: 'PATCH',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_anonymous: next }),
+          });
+          if (res.ok) {
+            await sqLoad();
+          } else {
+            const data = await res.json().catch(() => ({}));
+            showToast(data.detail || 'Anonymität konnte nicht geändert werden.', 'error');
+          }
+        } catch (err) {
+          showToast('Fehler: ' + err.message, 'error');
+        }
+        return;
+      }
       const delBtn = e.target.closest('.sq-delete');
       if (delBtn) {
         if (!confirm('Diese Frage inkl. aller Antworten wirklich löschen?')) return;
@@ -1972,6 +2112,26 @@
     sqApplyMarks();
   });
 
+  // ─── Composer: Anonym-Chip (persistiert pro Kurs) ─────────────
+  // Wer einmal anonym fragt, will es vermutlich beim nächsten Mal auch.
+  const sqAnonKey = 'aicampus-script-anon-' + courseId;
+  const sqAnonChip = document.getElementById('sq-anon-chip');
+  function sqAnonOn() { return localStorage.getItem(sqAnonKey) === 'on'; }
+  function sqAnonChipStyle() {
+    const on = sqAnonOn();
+    sqAnonChip.classList.toggle('border-purple-300', on);
+    sqAnonChip.classList.toggle('bg-purple-100', on);
+    sqAnonChip.classList.toggle('text-purple-700', on);
+    sqAnonChip.classList.toggle('border-gray-300', !on);
+    sqAnonChip.classList.toggle('bg-white', !on);
+    sqAnonChip.classList.toggle('text-gray-500', !on);
+  }
+  sqAnonChip.addEventListener('click', () => {
+    localStorage.setItem(sqAnonKey, sqAnonOn() ? 'off' : 'on');
+    sqAnonChipStyle();
+  });
+  sqAnonChipStyle();
+
   // ─── Composer: Auswahl-Bezug (Quote) ──────────────────────────
   function sqUpdateQuoteChip() {
     const chip = document.getElementById('sq-quote-chip');
@@ -1993,8 +2153,9 @@
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sqSend(); }
   });
   sqInput.addEventListener('input', () => {
+    // Basis-Höhe 86px (= Button-Säule rechts) beibehalten, wachsen bis 120px
     sqInput.style.height = 'auto';
-    sqInput.style.height = Math.min(sqInput.scrollHeight, 120) + 'px';
+    sqInput.style.height = Math.min(Math.max(sqInput.scrollHeight, 86), 120) + 'px';
   });
 
   // Text-Auswahl im Skript erfassen (nur neue, nicht-leere Auswahl —

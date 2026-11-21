@@ -31,7 +31,9 @@
   * Querverweise:       @fig:label / @eq:label / @tab:label / @sec:label
   *                                                            → klickbares "Abb. N" / "Abb. N a)" (Subfigure-Inner) /
   *                                                            "Gl. N" / "Tab. N" / "Abs. N.M"
-  *                                                            (In-Page- oder Kapitel-übergreifender Link, ❓ wenn unbekannt);
+   *                                                            (In-Page- oder Kapitel-übergreifender Link; Label aus
+   *                                                            nicht freigeschaltetem Kapitel → „Kap./Abb./… + 👁“ ohne
+   *                                                            Link, Hover „Inhalt noch nicht freigegeben“; ❓ wenn unbekannt);
   *                                                            auch in Figuren-Captions (Alt-Text) erlaubt (renderCaptionRef)
  *                    @kap:label = Legacy-Alias für @sec:label. Kapitel-Label = {#sec:label}
  *                    als EIGENE ZEILE (erste nicht-leere Zeile) am Kapitelanfang → "Kap. N"
@@ -52,8 +54,10 @@
  *                                                            Quellenverzeichnisses — Einträge der auto-Quellen-Folie
  *                                                            der Slide-Decks (trägt id + data-refkey als
  *                                                            Zitations-Ziel); ❓ wenn der Key unbekannt ist
- * Aufgaben-Box:       @task:{id}                  → Aufgaben-Box (Student: Punkte/Medaille analog
- *                                                            Aufgabenübersicht, PROF/TUTOR: kompakt; ❓ wenn unbekannt)
+  * Aufgaben-Box:       @task:{id}                  → Aufgaben-Box (Student: Punkte/Medaille analog
+  *                                                            Aufgabenübersicht, PROF/TUTOR: kompakt; nicht freigeschaltet →
+  *                                                            gleiche Karte mit 👁 + ausgegraut, Hover „Inhalt noch nicht
+  *                                                            freigegeben“; ❓ wenn unbekannt)
  * Hinweis-Boxen:      @startbox:{typ}[Caption] {#box:label} … @endbox
  *                                                            → farbig markierte Box (merksatz/hinweis/bemerkung/
  *                                                            warnung/beispiel; unbekannte Typen = neutrale Box);
@@ -433,9 +437,65 @@ const CALLOUT_TYPES = {
   lemma: { icon: '🧩', title: 'Lemma' },
   proposition: { icon: '📃', title: 'Proposition' },
   korollar: { icon: '🌟', title: 'Korollar' },
-  beweis: { icon: '🧮', title: 'Beweis' },
-  frage: { icon: '❔', title: 'Frage' },
+   beweis: { icon: '🧮', title: 'Beweis' },
+   frage: { icon: '❔', title: 'Frage' },
 };
+
+// Geschlossenes Auge (wie sqEyeIcon in script.html): Lock-Marker für
+// Querverweise auf Labels, die existieren aber in einem Kapitel liegen, das
+// für die aktuelle Rolle noch nicht freigeschaltet ist (script-refmap
+// hiddenLabels) — „Kap. 👁“/„Abb. 👁“, ohne Link, title beim Hovern.
+const XREF_LOCKED_EYE = '<svg xmlns="http://www.w3.org/2000/svg" class="aicampus-xref-locked-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a16.54 16.54 0 0 1 4.1-5.79"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.55 18.55 0 0 1-2.06 3.28"></path><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
+
+// Lock-Text für hiddenLabels (s. XREF_LOCKED_EYE): Box-Typ-Titel (CALLOUT_
+// TYPES), Kapitel-Label → „Kap.“, sonst der Kind-Präfix-Text.
+function xrefLockedText(kind, h) {
+  if (kind === 'box') {
+    return h && h.type && CALLOUT_TYPES[h.type] ? CALLOUT_TYPES[h.type].title : 'Box';
+  }
+  if (kind === 'sec' && h && h.chapter) {
+    return 'Kap.';
+  }
+  return kind === 'fig' ? 'Abb.' : kind === 'eq' ? 'Gl.' : kind === 'code' ? 'Code' : kind === 'tab' ? 'Tab.' : 'Abs.';
+}
+
+// @task:{id}-Karte (Student): Layout analog zur Aufgabenübersicht (Punkte,
+// Medaille, Versuche, Deadline). locked = Aufgabe existiert, ist aber für
+// diese Rolle NICHT freigeschaltet (script-refmap hiddenTasks): geschlossenes
+// Auge + ausgegrauter Titel, kein Link, Hover „Inhalt noch nicht freigegeben“.
+function _taskCardHtml(t, taskCid, locked) {
+  const pct = t.maxPoints > 0 ? t.myPoints / t.maxPoints : 0;
+  let pointColor = 'text-gray-400';
+  if (pct >= 0.8) pointColor = 'text-green-600';
+  else if (pct >= 0.5) pointColor = 'text-yellow-600';
+  else if (t.myPoints > 0) pointColor = 'text-orange-600';
+  let medalBadge = '';
+  if (pct >= 1.0) medalBadge = '<span class="badge-tier badge-platinum">💎</span>';
+  else if (pct >= 0.9) medalBadge = '<span class="badge-tier badge-gold">🥇</span>';
+  else if (pct >= 0.8) medalBadge = '<span class="badge-tier badge-silver">🥈</span>';
+  else if (pct >= 0.7) medalBadge = '<span class="badge-tier badge-bronze">🥉</span>';
+  let deadlineHtml = '';
+  if (t.deadline) {
+    const dl = new Date(t.deadline).toLocaleDateString('de-DE');
+    deadlineHtml = ` · ⏰ Deadline ${dl}`;
+  }
+  const typeBadge = { text: '📄 Text', workspace: '💻 Workspace', mc: '🎯 Multiple Choice' }[t.taskType] || '📄 Text';
+  const typeBadgeClass = { text: 'bg-gray-100 text-gray-600', workspace: 'bg-indigo-100 text-indigo-700', mc: 'bg-emerald-100 text-emerald-700' }[t.taskType] || 'bg-gray-100 text-gray-600';
+  const titleHtml = locked
+    ? `<span class="aicampus-taskbox-title-locked text-base font-semibold">${XREF_LOCKED_EYE}${escapeHtml(t.title)}</span>`
+    : `<a href="/courses/${taskCid}/tasks/${t.id}" class="aicampus-xref text-base font-semibold">${escapeHtml(t.title)}</a>`;
+  return `<div class="aicampus-taskbox${locked ? ' aicampus-taskbox-locked' : ''}"${locked ? ' title="Inhalt noch nicht freigegeben"' : ''}>` +
+    `<span class="aicampus-taskbox-icon" aria-hidden="true">📝</span>` +
+    `<div class="flex-1 min-w-0">` +
+    titleHtml +
+    `<div class="text-sm text-gray-500 mt-1">` +
+    `${t.attemptsUsed}${t.maxAttempts != null ? '/' + t.maxAttempts : ''} Versuche${deadlineHtml}&nbsp;<span class="px-2 py-0.5 rounded text-xs font-medium ${typeBadgeClass}">${typeBadge}</span>${medalBadge ? '&nbsp;&nbsp;&nbsp;&nbsp;' + medalBadge : ''}` +
+    `</div></div>` +
+    `<div class="text-right flex-shrink-0">` +
+    `<div class="text-lg font-bold ${pointColor}">${t.myPoints}/${t.maxPoints}</div>` +
+    `<div class="text-xs text-gray-400">Punkte</div>` +
+    `</div></div>`;
+}
 
 // Box-Events für das Paaren/Nesten (Schritt 1d): gültiges @startbox:{typ}
 // (Typ direkt nach dem Doppelpunkt) ÖFFNET, @endbox SCHLIESST (nur am
@@ -708,33 +768,115 @@ window.addEventListener('message', (event) => {
   if (!d || d.source !== 'aicampus-applet' || typeof d.height !== 'number' || !isFinite(d.height)) return;
   document.querySelectorAll('iframe.aicampus-applet').forEach((f) => {
     if (f.contentWindow === event.source) {
+      // Webfont-Phase einfrieren: Das Applet meldet HÖHEN erst, wenn seine
+      // eigenen Webfonts geladen UND die Höhe 500 ms stabil sind
+      // (serverseitig injiziertes Script) — frühere Fallback-/Reflow-Höhen
+      // kommen gar nicht an. Hier nur noch 1 s Bestätigung: dieselbe Höhe
+      // 4× in Folge (250-ms-Heartbeat); jeder neue Wert setzt zurück,
+      // so wandert eine späte Konvergenz unsichtbar durch. Cap: 6 s nach
+      // der ersten Message (höhe-animierende Applets frieren nicht ein);
+      // danach sind Änderungen sofort durch (Interaktivität). Auf der
+      // SICHTBAREN Folie blockiert das die Refits, bis SETTLEd — jede
+      // Höhenänderung wäre sonst eine sichtbare Body-Skala-Stufe.
+      // Hintergrundfolien und Skript sind unbeeinflusst (da läuft das
+      // Auto-Scale ohnehin unsichtbar).
+      if (d.fontsReady && !f.__appletSettled) {
+        const st = f.__appletStab || (f.__appletStab = { lastH: null, count: 0, t0: Date.now() });
+        if (d.height === st.lastH) st.count++; else { st.lastH = d.height; st.count = 1; }
+        if (st.count >= 4 || Date.now() - st.t0 > 6000) f.__appletSettled = true;
+      }
+      if (!f.__appletSettled && f.closest("section.present")) return;
+      const prevAppletH = f.style.height;
+      const inSlides = !!(f.closest(".reveal") || f.closest(".slides-canvas"));
+      // In Slides ist die Höhe nach dem ersten Setzen (ab SETTLED, d. h.
+      // nach der Webfont-Phase) GESPERRT: Interaktiver Inhalt im Applet
+      // (z. B. ein Parameterschalter) ändert die Inhaltshöhe, aber das
+      // Iframe darf sich nicht neu skalieren — jede Höhenänderung würde
+      // eine erneute Auto-Skalierung (Refit) der ganzen Folie triggern.
+      // Das Applet scrollt stattdessen intern (s. injiziertes Script).
+      // Neues Iframe (Remount, andere URL) → neue Instanz → neue Höhe.
+      if (inSlides && f.__appletHLocked) return;
       // Gezoomte Applets ({.zoom=X}): Clamp zoom-korrigiert, damit die
       // VISIBLE Höhe (gemeldete Höhe × zoom) im selben Bereich bleibt.
       const zoom = parseFloat(f.getAttribute('data-zoom')) || 1;
-      let h = Math.round(
-        Math.min(Math.max(d.height + 8, APPLET_MIN_H / zoom), APPLET_MAX_H / zoom)
-      );
       // Explizite Max-Höhe ({.height=X} → data-max-h, sichtbare px):
-      // darüber hinaus scrollt das Applet im Iframe intern.
-      const maxH = parseFloat(f.getAttribute('data-max-h'));
-      if (maxH > 0) {
-        const v = Math.min(h * zoom, maxH);
-        h = Math.max(1, Math.round(v / zoom));
+      // darüber hinaus scrollt das Applet im Iframe intern. Sie ersetzt
+      // dann auch den generellen Max-Clamp (der Autor will höher).
+      const maxH = parseFloat(f.getAttribute('data-max-h')) || 0;
+      // Das Applet meldet seine natürliche INHALTShöhe (viewport-unabhängig,
+      // s. injiziertes Script in main.py). In Slides ist das die stabile
+      // Zielgröße (Box-Echo würde einen Feedback-Loop machen). Außerhalb
+      // (Media-Vorschau, Skript, Tasks) hat die Box ihren Kontext-Default
+      // (420 px) und height:100%-Applets füllen ihn ohnehin — dort NIEMALS
+      // auf die (kleinere) Inhaltshöhe zusammenstauchen, nur WACHSEN, wenn
+      // der Inhalt höher ist. (Gezoomte Script-Applets: alte Regel.)
+      // Flexibles Applet in Slides OHNE {.height}: keine px-Höhe, sondern
+      // die verbleibende Body-/Spaltenhöhe füllen — die Figure trägt die
+      // Klasse .aicampus-applet-fill und slides.css streckt sie per
+      // flex:1 (:has()-gegatest). Kein Refit: die Fill-Änderung berührt
+      // nicht die (neutralisierte) Fit-Messung.
+      const fig = f.closest("figure");
+      if (inSlides && d.fillsBox && !maxH && fig) {
+        f.__appletHApplied = true; // Print: doPrint wartet darauf
+        fig.classList.add("aicampus-applet-fill");
+        f.style.height = "";
+        const zwrap = f.parentElement && f.parentElement.classList.contains("aicampus-applet-zoom")
+          ? f.parentElement : null;
+        if (zwrap) zwrap.style.height = "";
+        if (f.__appletSettled) f.__appletHLocked = true;
+        return;
       }
-      f.style.height = h + 'px';
+      let srcH = d.height;
+      if (!inSlides && !f.getAttribute('data-zoom')) srcH = Math.max(d.height, f.clientHeight || 0);
+      // Flexibles (height:100%) Applet IN SLIDES mit explizitem {.height}:
+      // die Box bis zur vorgegebenen (Max-)HÖHE FÜLLEN — {.height} bleibt
+      // eine Max-Höhe (content-getriebene Applets darüber scrollen intern),
+      // aber flexible Applets sollen die bereitgestellte Höhe voll
+      // ausschöpfen statt auf ihrem Inhalts-Minimum zu stehen. "Flexibel"
+      // meldet das Applet selbst (fillsBox: scrollHeight > contentH, s.
+      // injiziertes Script in main.py) — eine Box-Breiten-Vergleichs-
+      // Heuristik würde content-getriebene Applets nach dem ersten Refit
+      // fälschlich füttern.
+      if (inSlides && maxH > 0 && d.fillsBox) srcH = maxH;
+      let h = Math.round(
+        Math.min(Math.max(srcH + (inSlides ? 8 : 0), APPLET_MIN_H / zoom), (maxH > 0 ? maxH : APPLET_MAX_H) / zoom)
+      );
+      // In Slides mit dem Auto-Fit mit skalieren (--slides-body-scale,
+      // inline pro Folie am <section> gesetzt, s. fitPxExpr): absolute px
+      // würden bei jeder Body-Skala über die Folie ragen und der Fit könnte
+      // sie nicht mehr einkalibrieren. Außerhalb Skript-Fallback 1 → px
+      // unverändert (hier bleibt es ohnehin bei festen px).
+      f.style.height = inSlides
+        ? `calc(${h}px * var(--slides-body-scale, 1))`
+        : `${h}px`;
+      f.__appletHApplied = true; // Print: doPrint wartet darauf
       // Gezoomte Applets stehen in einem .aicampus-applet-zoom-Wrapper, dessen
       // Höhe der sichtbaren (geskalten) Höhe folgen muss (transform ändert
-      // nicht die Iframe-Layout-Box). offsetHeight statt h: die Iframe-Box
-      // kann per CSS max-height kleiner sein (Default-Höhe ohne explizites
-      // {.height} / {.height}=X), der Wrapper muss dem sichtbaren Ergebnis
-      // folgen, nicht der unbeachteten Zielhöhe.
+      // nicht die Iframe-Layout-Box). Ebenfalls variablebasiert: würde hier
+      // eine absolute px-Höhe gesetzt, bliebe der Wrapper bei jeder
+      // Body-Skalen-Änderung (Refit) auf der alten Größe.
       const wrap = f.parentElement && f.parentElement.classList.contains('aicampus-applet-zoom')
         ? f.parentElement
         : null;
-      if (wrap) wrap.style.height = Math.round((f.offsetHeight || h) * zoom) + 'px';
+      if (wrap) wrap.style.height = `calc(${Math.round(h * zoom)}px * var(--slides-body-scale, 1))`;
+      if (inSlides && f.__appletSettled) f.__appletHLocked = true;
+      // Auto-Fit (slides.js, nur auf Folien-Seiten): die Applet-Höhe ändert
+      // die Folien-Inhaltshöhe → die Folie neu fiten. Nur wenn sich die
+      // Iframe-Höhe tatsächlich geändert hat — eine identische Message
+      // würde sonst Refit → (minimale) Relayout → Message → … → Flackern.
+      if (prevAppletH !== f.style.height && window.aicampusRefitSlideOf) window.aicampusRefitSlideOf(f);
     }
   });
 });
+
+// Explizite Medien-/Code-Höhen ({.height=X}, px): im Slide-Kontext mit dem
+// Auto-Fit mit skalieren (--slides-body-scale, wird von slides.js inline
+// pro Folie am <section> gesetzt) — sonst würde eine fixe px-Höhe bei jeder
+// Body-Skala über die Folie ragen. Im Skript (und überall ohne die Variable)
+// greift der Fallback 1 → px-Wert unverändert.
+function fitPxExpr(px) {
+  return `calc(${px}px * var(--slides-body-scale, 1))`;
+}
 
 // ─── Fenced-Code-Block-Head ──────────────────────────────────────────
 // Öffnende Zeile eines ```-Blocks: optionale Sprache (bares Wort an
@@ -999,7 +1141,8 @@ async function renderMarkdown(text, targetElement, options = {}) {
   //     Label → Skript-Nummer, in Slides: eigene Labels → S1, S2, …). In
   //     Slides ist die Nummer eines Skript-Labels klickbar (→ Skript).
   //     [Caption]: Box-Überschrift → Kopf "Typ N: Caption" ($…$ wird
-  //     gerendert, s. renderCaptionMath).
+  //     gerendert, s. renderCaptionMath); ] innerhalb (z. B. $[0,1]$) ok —
+  //     Caption = erstes [ bis letztes ] der Zeile.
   const boxLabelNumbers = {};
   const boxLabelTypes = {};
   const boxFallbackBase = chapterRef ? (chapterRef.maxBox || 0) : 0;
@@ -1051,27 +1194,33 @@ async function renderMarkdown(text, targetElement, options = {}) {
   // Leerraum zwischen/nach den Tokens (CRLF: trailing \r vorher entfernen) →
   // { valid, caption, label } (null = nicht vorhanden). Abweichung (z. B.
   // weiterer Text) → valid = false (Box bleibt literal).
+  // Label zuerst extrahieren (striktes Format, max. einmal); der Rest muss
+  // leer oder EINE Caption sein, die vom ERSTEN [ bis zum LETZTEN ] reicht —
+  // nicht bis zum ersten ]! Formeln wie $[0,1]$ im Titel enthalten
+  // Klammerpaare (Semantik identisch zum Python-_BOX_LABEL_HEAD).
   function _parseBoxHead(headLine) {
     let caption = null;
     let label = null;
-    let valid = true;
-    let tokEnd = 0;
     const line = headLine.replace(/\r$/, '');
-    const tokRe = /\[([^\]]*)\]|\{#box:([\p{L}0-9_-]+)\}/gu;
-    let bt;
-    while ((bt = tokRe.exec(line)) !== null) {
-      if (!/^[ \t]*$/.test(line.slice(tokEnd, bt.index))) { valid = false; break; }
-      if (bt[1] !== undefined) {
-        if (caption !== null) { valid = false; break; }
-        caption = bt[1];
-      } else {
-        if (label !== null) { valid = false; break; }
-        label = bt[2];
-      }
-      tokEnd = bt.index + bt[0].length;
+    const labelRe = /\{#box:([\p{L}0-9_-]+)\}/gu;
+    let m;
+    let labelStart = -1;
+    let labelEnd = -1;
+    while ((m = labelRe.exec(line)) !== null) {
+      if (label !== null) return { valid: false, caption: null, label: null }; // Duplikat
+      label = m[1];
+      labelStart = m.index;
+      labelEnd = m.index + m[0].length;
     }
-    if (valid && !/^[ \t]*$/.test(line.slice(tokEnd))) valid = false;
-    return { valid, caption, label };
+    const rest = label === null
+      ? line
+      : line.slice(0, labelStart) + line.slice(labelEnd);
+    const t = rest.trim();
+    if (t !== '' && (t.charAt(0) !== '[' || t.charAt(t.length - 1) !== ']')) {
+      return { valid: false, caption: null, label: null };
+    }
+    if (t !== '') caption = t.slice(1, -1);
+    return { valid: true, caption, label };
   }
 
   function _convertBoxBlocks(text, lines) {
@@ -1165,10 +1314,13 @@ async function renderMarkdown(text, targetElement, options = {}) {
       if (caption !== null && caption.trim() !== '') {
         headTitle += ': ' + renderCaptionMath(caption.trim());
       }
+      // Titel (Text + Nummer + ggf. inline-Mathe/Links) als EIN Span: der
+      // Kopf ist display:flex — ohne Wrapper wären Text und Formel separate
+      // Flex-Items (Gap + Zentrierung → Formel wirkt wie eigener Block).
       wo = '\n\n<div class="aicampus-callbox aicampus-callbox-' + type + '"' + idAttr + '>\n' +
         '<div class="aicampus-callbox-head">' +
-        '<span class="aicampus-callbox-icon" aria-hidden="true">' + info.icon + '</span> ' +
-        headTitle + '</div>\n' +
+        '<span class="aicampus-callbox-icon" aria-hidden="true">' + info.icon + '</span>' +
+        '<span class="aicampus-callbox-title">' + headTitle + '</span></div>\n' +
         '<div class="aicampus-callbox-body">\n\n';
       wc = '\n\n</div>\n</div>\n\n';
     }
@@ -1781,7 +1933,9 @@ async function renderMarkdown(text, targetElement, options = {}) {
       // (exakt wie bei gezoomten Applets, s. dort).
       preStyle += `--tz:${codeZoom};`;
     }
-    if (codeHeight !== null) preStyle += `max-height:${codeHeight}px !important;overflow:auto !important;`;
+    // {.height}: mit dem Auto-Fit skalierbar (fitPxExpr, s. o.) — im
+    // Skript Fallback 1 → px unverändert.
+    if (codeHeight !== null) preStyle += `max-height:${fitPxExpr(codeHeight)} !important;overflow:auto !important;`;
     const preStyleAttr = preStyle ? ` style="${preStyle}"` : '';
     let blockHtml = `<pre${aaidAttr}${preStyleAttr}><code${langAttr}${linesAttr}>${escaped}</code></pre>`;
     // {#code:label} und/oder [caption] → Code-Figur mit Caption
@@ -2124,7 +2278,15 @@ async function renderMarkdown(text, targetElement, options = {}) {
         ? `<a href="${href}" class="aicampus-xref"${tipAttr}>${kindText} ${num}${subSuffix}</a>`
         : `<span class="aicampus-xref"${tipAttr}>${kindText} ${num}${subSuffix}</span>`;
     } else {
-      refHtml = `<span class="aicampus-xref-broken" title="Label unbekannt — zugehöriges Objekt fehlt">❓ ${kindRaw}:${label}</span>`;
+      // Label existiert, liegt aber in einem für diese Rolle NICHT
+      // freigeschalteten Kapitel (hiddenLabels): kein ❓-Fehler, sondern
+      // Lock-Marker ohne Link („Kap./Abb./… + geschlossenes Auge“,
+      // Hover: „Inhalt noch nicht freigegeben“).
+      const hl = (refMap && refMap.hiddenLabels) || {};
+      const h = hl[kind + ':' + label];
+      refHtml = h !== undefined
+        ? `<span class="aicampus-xref-locked" title="Inhalt noch nicht freigegeben">${xrefLockedText(kind, h)} ${XREF_LOCKED_EYE}</span>`
+        : `<span class="aicampus-xref-broken" title="Label unbekannt — zugehöriges Objekt fehlt">❓ ${kindRaw}:${label}</span>`;
     }
     return refHtml;
   };
@@ -2157,10 +2319,11 @@ async function renderMarkdown(text, targetElement, options = {}) {
       // YouTube: fixe Höhe + proportionale Breite (16:9), zentriert in
       // der Figure (text-align:center). Inline-!important schlägt die
       // width:100%-Regel (slides.css) und die 9em-Default-Max-Höhe.
-      const hExpr = f.zoom != null ? `calc(${f.height}px / ${f.zoom})` : `${f.height}px`;
+      // Höhen mit dem Auto-Fit skalierbar (fitPxExpr, s. o.).
+      const hExpr = f.zoom != null ? `calc(${fitPxExpr(f.height)} / ${f.zoom})` : fitPxExpr(f.height);
       const wExpr = f.zoom != null
-        ? `calc(${f.height}px * 16 / 9 / ${f.zoom})`
-        : `${Math.round((f.height * 16) / 9)}px`;
+        ? `calc(${fitPxExpr(f.height)} * 16 / 9 / ${f.zoom})`
+        : `calc(${fitPxExpr(f.height)} * 16 / 9)`;
       parts.push(`height: ${hExpr} !important`);
       parts.push(`max-height: ${hExpr} !important`);
       parts.push(`width: ${wExpr} !important`);
@@ -2168,15 +2331,15 @@ async function renderMarkdown(text, targetElement, options = {}) {
       // Höhe in sichtbaren px. Gezoomtes Applet: geteilt durch den
       // Zoom-Faktor, da die transform die Iframe-Layout-Box skaliert.
       parts.push(f.zoom != null
-        ? `${isExternalApplet ? 'height' : 'max-height'}: calc(${f.height}px / ${f.zoom}) !important`
-        : `${isExternalApplet ? 'height' : 'max-height'}: ${f.height}px !important`);
+        ? `${isExternalApplet ? 'height' : 'max-height'}: calc(${fitPxExpr(f.height)} / ${f.zoom}) !important`
+        : `${isExternalApplet ? 'height' : 'max-height'}: ${fitPxExpr(f.height)} !important`);
       // Externe Website: die 9em-Default-Max-Höhe (slides.css, Stylesheet-
       // !important) dürfte die explizite height nicht deckeln → gleiche
       // Max-Höhe inline (Inline-!important gewinnt).
       if (isExternalApplet) {
         parts.push(f.zoom != null
-          ? `max-height: calc(${f.height}px / ${f.zoom}) !important`
-          : `max-height: ${f.height}px !important`);
+          ? `max-height: calc(${fitPxExpr(f.height)} / ${f.zoom}) !important`
+          : `max-height: ${fitPxExpr(f.height)} !important`);
       }
     }
     if (f.zoom != null) {
@@ -2218,8 +2381,8 @@ async function renderMarkdown(text, targetElement, options = {}) {
     // display:inline-block + width:100% bleibt im <p> (s. CSS).
     const zoomInitH = f.height != null
       ? (isExternalApplet
-        ? `${f.height}px`
-        : `min(calc(150px * ${f.zoom}), ${f.height}px)`)
+        ? fitPxExpr(f.height)
+        : `min(calc(150px * ${f.zoom} * var(--slides-body-scale, 1)), ${fitPxExpr(f.height)})`)
       : (isVideo
         ? 'calc(100% * 0.5625)'
         : `calc(150px * ${f.zoom})`);
@@ -2257,23 +2420,23 @@ async function renderMarkdown(text, targetElement, options = {}) {
     let dataZoom = '';
     if (isVideo && f.height != null) {
       // YouTube: fixe Höhe + proportionale Breite (16:9) — s. labeled-
-      // Figures oben.
-      const hExpr = f.zoom != null ? `calc(${f.height}px / ${f.zoom})` : `${f.height}px`;
+      // Figures oben (Höhen mit dem Auto-Fit skalierbar, s. fitPxExpr).
+      const hExpr = f.zoom != null ? `calc(${fitPxExpr(f.height)} / ${f.zoom})` : fitPxExpr(f.height);
       const wExpr = f.zoom != null
-        ? `calc(${f.height}px * 16 / 9 / ${f.zoom})`
-        : `${Math.round((f.height * 16) / 9)}px`;
+        ? `calc(${fitPxExpr(f.height)} * 16 / 9 / ${f.zoom})`
+        : `calc(${fitPxExpr(f.height)} * 16 / 9)`;
       parts.push(`height: ${hExpr} !important`);
       parts.push(`max-height: ${hExpr} !important`);
       parts.push(`width: ${wExpr} !important`);
     } else if (f.height != null) {
       parts.push(f.zoom != null
-        ? `${isExternal ? 'height' : 'max-height'}: calc(${f.height}px / ${f.zoom}) !important`
-        : `${isExternal ? 'height' : 'max-height'}: ${f.height}px !important`);
+        ? `${isExternal ? 'height' : 'max-height'}: calc(${fitPxExpr(f.height)} / ${f.zoom}) !important`
+        : `${isExternal ? 'height' : 'max-height'}: ${fitPxExpr(f.height)} !important`);
       // Externe Website: 9em-Default-Max-Höhe nicht zulassen (s. 6a).
       if (isExternal) {
         parts.push(f.zoom != null
-          ? `max-height: calc(${f.height}px / ${f.zoom}) !important`
-          : `max-height: ${f.height}px !important`);
+          ? `max-height: calc(${fitPxExpr(f.height)} / ${f.zoom}) !important`
+          : `max-height: ${fitPxExpr(f.height)} !important`);
       }
     }
     if (f.zoom != null) {
@@ -2291,7 +2454,7 @@ async function renderMarkdown(text, targetElement, options = {}) {
     const iframeTag =
       `<iframe src="${escapeHtml(effSrc)}" class="aicampus-applet${isVideo ? ' aicampus-video' : ''}" sandbox="${appletSandboxAttr(effSrc)}" loading="lazy" title="${escapeHtml(f.alt)}"${dataZoom}${dataMaxH}${mediaStyle}></iframe>`;
     const zoomInitH = f.height != null
-      ? (isExternal ? `${f.height}px` : `min(calc(150px * ${f.zoom}), ${f.height}px)`)
+      ? (isExternal ? fitPxExpr(f.height) : `min(calc(150px * ${f.zoom} * var(--slides-body-scale, 1)), ${fitPxExpr(f.height)})`)
       : (isVideo ? 'calc(100% * 0.5625)' : `calc(150px * ${f.zoom})`);
     // <span>-Wrapper (kein <div>): muss im umgebenden <p> bleiben, damit
     // das Iframe dieselbe font-size erbt wie im zoomlosen Fall (s. 6a).
@@ -2310,7 +2473,7 @@ async function renderMarkdown(text, targetElement, options = {}) {
   //      sonst simples <img> (wie ein normales marked-Bild).
   plainFigures.forEach((f, idx) => {
     const isVid = isVideoSrc(f.src);
-    const imgStyle = f.height != null ? ` style="max-height: ${f.height}px !important"` : '';
+    const imgStyle = f.height != null ? ` style="max-height: ${fitPxExpr(f.height)} !important"` : '';
     const imgTag = isVid
       ? `<video src="${escapeHtml(f.src)}" preload="metadata"${videoAttrs(f)}${imgStyle}></video>`
       : `<img src="${escapeHtml(f.src)}" alt="${escapeHtml(f.alt)}"${imgStyle}>`;
@@ -2337,7 +2500,7 @@ async function renderMarkdown(text, targetElement, options = {}) {
     const hasInnerLabel = f.inners.some((x) => x.label !== null);
     const items = f.inners.map((inner, i) => {
       const safeAlt = escapeHtml(inner.alt);
-      const style = inner.height != null ? ` style="max-height: ${inner.height}px !important"` : '';
+      const style = inner.height != null ? ` style="max-height: ${fitPxExpr(inner.height)} !important"` : '';
       const mediaTag = isAppletSrc(inner.src)
         ? `<iframe src="${escapeHtml(inner.src)}" class="aicampus-applet" sandbox="${appletSandboxAttr(inner.src)}" loading="lazy" title="${safeAlt}"${style}></iframe>`
         : isVideoSrc(inner.src)
@@ -2350,7 +2513,7 @@ async function renderMarkdown(text, targetElement, options = {}) {
         (capText ? `<figcaption>${renderCaptionRef(capText, captionCtx)}</figcaption>` : '') +
         `</figure>`;
     }).join('');
-    const rowStyle = f.height != null ? ` style="max-height: ${f.height}px"` : '';
+    const rowStyle = f.height != null ? ` style="max-height: ${fitPxExpr(f.height)}"` : '';
     const fragAttrs = f.frag
       ? ` data-frag="${f.frag.type}"${f.frag.id ? ` data-frag-id="${f.frag.id}"` : ''}`
       : '';
@@ -2393,10 +2556,12 @@ async function renderMarkdown(text, targetElement, options = {}) {
   //                  NICHT in der Refmap (z. B. ungespeichert im Editor) →
   //                  lokale S-Fallback-Nummer, Link auf die aktuelle Folie
   //                  (In-Page-Anker ginge nicht: Reveal liest sie als
-  //                  Folien-Übergang — daher auch 1. deaktiviert),
-  //               5) unbekannt → ❓
-  //     @box:-Referenzen zeigen den Box-Typ-Titel an (z. B. „Satz N“ —
-  //     CALLOUT_TYPES; Typ-Quelle: Skript-Ref-Map → Slide-Ref-Map → lokal).
+   //                  Folien-Übergang — daher auch 1. deaktiviert),
+   //               5) nicht freigeschaltet (hiddenLabels) → Lock-Marker ohne
+   //                  Link („Kap./Abb./… + 👁“, Hover „Inhalt noch nicht
+   //                  freigegeben“), sonst unbekannt → ❓
+   //     @box:-Referenzen zeigen den Box-Typ-Titel an (z. B. „Satz N“ —
+   //     CALLOUT_TYPES; Typ-Quelle: Skript-Ref-Map → Slide-Ref-Map → lokal).
   xrefs.forEach((x, idx) => {
     const kind = x.kind === 'kap' ? 'sec' : x.kind;
     if (kind === 'bibentry') {
@@ -2463,14 +2628,16 @@ async function renderMarkdown(text, targetElement, options = {}) {
   //     Daten via refmap.tasks: Student (mode "reading") → nur freigeschaltete
   //     Aufgaben inkl. eigener Punkte/Medaille (analog Aufgabenübersicht);
   //     PROF/TUTOR/Admin (mode "edit") → alle Aufgaben, kompakte Box mit Link.
+  //     Nicht freigeschaltete Aufgaben (refmap.hiddenTasks, nur Student):
+  //     dieselbe Karte, aber geschlossen (Auge + ausgegrauter Titel, kein
+  //     Link, Hover „Inhalt noch nicht freigegeben“) — statt ❓.
   const refTasks = (refMap && refMap.tasks) || {};
+  const hiddenRefTasks = (refMap && refMap.hiddenTasks) || {};
   const taskCid = (refMap && refMap.courseId) || '';
   taskRefs.forEach((id, idx) => {
     const t = refTasks[id];
     let boxHtml;
-    if (!t) {
-      boxHtml = `<span class="aicampus-xref-broken" title="Aufgabe unbekannt — existiert nicht (mehr) oder ist nicht freigeschaltet">❓ Aufgabe ${escapeHtml(id)}</span>`;
-    } else if (refMap && refMap.mode === 'edit') {
+    if (t && refMap && refMap.mode === 'edit') {
       // PROF/TUTOR/Admin: kompakte Box mit Link zur Aufgabenseite
       boxHtml =
         `<div class="aicampus-taskbox">` +
@@ -2479,37 +2646,14 @@ async function renderMarkdown(text, targetElement, options = {}) {
         `<a href="/courses/${taskCid}/tasks/${t.id}" class="aicampus-xref font-semibold">${escapeHtml(t.title)}</a>` +
         `<div class="text-sm text-gray-500 mt-0.5">${t.maxPoints} Punkte · ${( { text: '📄 Text-Aufgabe', workspace: '💻 Workspace-Aufgabe', mc: '🎯 Multiple-Choice' } ) [t.taskType] || '📄 Text-Aufgabe'}</div>` +
         `</div></div>`;
+    } else if (t) {
+      // Student: freigeschaltete Aufgabe (Karte s. _taskCardHtml)
+      boxHtml = _taskCardHtml(t, taskCid, false);
+    } else if (hiddenRefTasks[id] !== undefined) {
+      // Student: Aufgabe existiert, ist aber noch nicht freigeschaltet
+      boxHtml = _taskCardHtml(hiddenRefTasks[id], taskCid, true);
     } else {
-      // Student: Karte analog zur Aufgabenübersicht (Punkte, Medaille, Versuche, Deadline)
-      const pct = t.maxPoints > 0 ? t.myPoints / t.maxPoints : 0;
-      let pointColor = 'text-gray-400';
-      if (pct >= 0.8) pointColor = 'text-green-600';
-      else if (pct >= 0.5) pointColor = 'text-yellow-600';
-      else if (t.myPoints > 0) pointColor = 'text-orange-600';
-      let medalBadge = '';
-      if (pct >= 1.0) medalBadge = '<span class="badge-tier badge-platinum">💎</span>';
-      else if (pct >= 0.9) medalBadge = '<span class="badge-tier badge-gold">🥇</span>';
-      else if (pct >= 0.8) medalBadge = '<span class="badge-tier badge-silver">🥈</span>';
-      else if (pct >= 0.7) medalBadge = '<span class="badge-tier badge-bronze">🥉</span>';
-      let deadlineHtml = '';
-      if (t.deadline) {
-        const dl = new Date(t.deadline).toLocaleDateString('de-DE');
-        deadlineHtml = ` · ⏰ Deadline ${dl}`;
-      }
-      const typeBadge = { text: '📄 Text', workspace: '💻 Workspace', mc: '🎯 Multiple Choice' }[t.taskType] || '📄 Text';
-      const typeBadgeClass = { text: 'bg-gray-100 text-gray-600', workspace: 'bg-indigo-100 text-indigo-700', mc: 'bg-emerald-100 text-emerald-700' }[t.taskType] || 'bg-gray-100 text-gray-600';
-      boxHtml =
-        `<div class="aicampus-taskbox">` +
-        `<span class="aicampus-taskbox-icon" aria-hidden="true">📝</span>` +
-        `<div class="flex-1 min-w-0">` +
-        `<a href="/courses/${taskCid}/tasks/${t.id}" class="aicampus-xref text-base font-semibold">${escapeHtml(t.title)}</a>` +
-        `<div class="text-sm text-gray-500 mt-1">` +
-        `${t.attemptsUsed}${t.maxAttempts != null ? '/' + t.maxAttempts : ''} Versuche${deadlineHtml}&nbsp;<span class="px-2 py-0.5 rounded text-xs font-medium ${typeBadgeClass}">${typeBadge}</span>${medalBadge ? '&nbsp;&nbsp;&nbsp;&nbsp;' + medalBadge : ''}` +
-        `</div></div>` +
-        `<div class="text-right flex-shrink-0">` +
-        `<div class="text-lg font-bold ${pointColor}">${t.myPoints}/${t.maxPoints}</div>` +
-        `<div class="text-xs text-gray-400">Punkte</div>` +
-        `</div></div>`;
+      boxHtml = `<span class="aicampus-xref-broken" title="Aufgabe unbekannt — existiert nicht (mehr) oder ist nicht freigeschaltet">❓ Aufgabe ${escapeHtml(id)}</span>`;
     }
     // $ in der Ersatz-String escapen (String.replace-Backrefs), wie bei Figuren/Latex
     html = html.replace(`%%TASKREF_${idx}%%`, boxHtml.replace(/\$/g, '$$$$$$$$'));
@@ -3001,12 +3145,35 @@ function _applyFragmentMarkers(container) {
 // Fragment-Elemente + Top-Level-Elemente der .markdown-preview-Blöcke in
 // Dokumentreihenfolge sammeln (die Gate-Logik in _assignFragmentSteps
 // braucht die Top-Level-Elemente).
+//
+// Zwei Erweitern des Streams:
+// - .aicampus-slide-body (renderSlideInto hüllt alles nach der Überschrift
+//   darin) wird durch ihre KINDER ersetzt — sonst stünde jedes "nachfolgende
+//   Element" in einem einzigen Wrapper, den ein Gate nie verschlingen kann
+//   (er enthält [data-frag]).
+// - UL/OL steuern ihre LI-Elemente in den Stream bei: Ein Gate auf einem
+//   Bullet ({#Fragment}) verschlingt die Folge-Bullets der Liste.
 function _collectFragmentEls(container, fragEls) {
   const topLevel = [];
   container.querySelectorAll('.markdown-preview').forEach((mp) => {
-    Array.from(mp.children).forEach((c) => topLevel.push(c));
+    Array.from(mp.children).forEach((c) => {
+      if (c.classList && c.classList.contains('aicampus-slide-body')) {
+        Array.from(c.children).forEach((k) => topLevel.push(k));
+      } else {
+        topLevel.push(c);
+      }
+    });
   });
-  const allEls = [...new Set([...fragEls, ...topLevel])];
+  const stream = [];
+  topLevel.forEach((el) => {
+    stream.push(el);
+    if (el.tagName === 'UL' || el.tagName === 'OL') {
+      Array.from(el.children).forEach((li) => {
+        if (li.tagName === 'LI') stream.push(li);
+      });
+    }
+  });
+  const allEls = [...new Set([...fragEls, ...stream])];
   allEls.sort((a, b) => {
     const pos = a.compareDocumentPosition(b);
     if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
@@ -3099,10 +3266,12 @@ function aicampusResortFragments(container) {
   _assignFragmentSteps(_visualKatexRunSort(_collectFragmentEls(container, fragEls)));
 }
 
-// Fragment-Typ aus der Markersyntax: {#Fragment} (Groß, ohne ID) = Gate,
-// {#fragment:id}/{#Fragment:id} = ID-Gruppe, {#fragment} = normal.
+// Fragment-Typ aus der Markersyntax: {#Fragment} / {#Fragment:id} (Groß) =
+// Gate (alle nachfolgenden Inhalte werden mit dem Gate eingeblendet; die
+// ID erlaubt es weiteren Elementen {#fragment:id}, denselben Schritt zu
+// teilen), {#fragment:id} = ID-Gruppe, {#fragment} = normal.
 function _fragType(fchar, id) {
-  if (fchar === 'F' && !id) return 'reveal';
+  if (fchar === 'F') return 'reveal';
   return id ? 'group' : 'normal';
 }
 
@@ -3302,12 +3471,18 @@ function renderCaptionRef(text, ctx) {
 // Xref als TEXT (ohne Link) gegen die globale Ref-Map auflösen — für
 // TOC-zeilen, wo der Caption-Text selbst in einem <a> steht und ein Xref-
 // Link eine verschachtelte <a> wäre. Zeigt exakt denselben Text wie
-// resolveXrefHtml (Gl. N / Abb. N a) / Kap. N / Box-Typ N / ❓), nur ohne
-// Ankertag. labels = script-refmap.labels (kind-prefixiert, s. dort).
-function xrefTextHtml(kindRaw, label, labels) {
+// resolveXrefHtml (Gl. N / Abb. N a) / Kap. N / Box-Typ N / Lock-Marker /
+// ❓), nur ohne Ankertag. labels = script-refmap.labels (kind-prefixiert,
+// s. dort); hiddenLabels = script-refmap.hiddenLabels (s. dort) → Lock-
+// Marker statt ❓ bei nicht freigeschalteten Kapiteln.
+function xrefTextHtml(kindRaw, label, labels, hiddenLabels) {
   const kind = kindRaw === 'kap' ? 'sec' : kindRaw;
   const g = (labels || {})[kind + ':' + label];
   if (!g || g.kind !== kind) {
+    const h = (hiddenLabels || {})[kind + ':' + label];
+    if (h !== undefined) {
+      return `<span class="aicampus-xref-locked" title="Inhalt noch nicht freigegeben">${escapeHtml(xrefLockedText(kind, h))} ${XREF_LOCKED_EYE}</span>`;
+    }
     return `<span class="aicampus-xref-broken" title="Label unbekannt — zugehöriges Objekt fehlt">❓ ${escapeHtml(kindRaw + ':' + label)}</span>`;
   }
   let text;
@@ -4109,13 +4284,37 @@ function createMdSplitView(containerId, options = {}) {
 
   // ── Preview-Scroll → Editor: das oberste sichtbare Preview-Block
   //    (data-src-line aus dem sourceLines-Render) bestimmt die
-  //    Editor-Zeile. Nur Preview→Editor (kein Rückkopplungslauf). ──
+  //    Editor-Zeile. Nur Preview→Editor (kein Rückkopplungslauf).
+  //    Nur bei NUTZER-Scroll: Live-Previews (Re-Render nach Edit)
+  //    ersetzen die Preview-DOM komplett — schrumpft der Inhalt,
+  //    klemmt der Browser die Scrollposition (Clamping) und feuert
+  //    ein Scroll-Event, das den Editor-Cursor sonst mitreißen
+  //    würde (Cursor-Sprung beim schnellen Löschen). ──
+  const SCROLL_USER_MS = 300;
+  let userScrollUntil = 0;
+  const armUserScroll = () => { userScrollUntil = performance.now() + SCROLL_USER_MS; };
+  previewPane.addEventListener('wheel', armUserScroll, { passive: true });
+  previewPane.addEventListener('touchmove', armUserScroll, { passive: true });
+  previewPane.addEventListener('keydown', armUserScroll, { passive: true });
+  // Scrollbar-Ziehen: das Pointer-Down landet auf der Pane selbst
+  // (der Scrollbar-Thumb gehört zur Pane, nicht zu ihren Kindern).
+  previewPane.addEventListener('pointerdown', (e) => {
+    if (e.target === previewPane) armUserScroll();
+  }, { passive: true });
+
   let syncRaf = 0;
   previewPane.addEventListener('scroll', () => {
     if (syncRaf) return;
     syncRaf = requestAnimationFrame(() => {
       syncRaf = 0;
       if (!modes.preview || !editor.cm) return;
+      // Programmatischer Scroll (z.B. Clamping nach Re-Render):
+      // kein Nutzer-Input in den letzten SCROLL_USER_MS → kein Sync.
+      // Innerhalb des Fensters: um ein Frame verlängern (Momentum-
+      // Scrollen liefert weiter Scroll-Events ohne neue Wheel-Events).
+      const now = performance.now();
+      if (now > userScrollUntil) return;
+      userScrollUntil = now + SCROLL_USER_MS;
       const wrap = previewPane.querySelector('.markdown-preview');
       if (!wrap) return;
       // Lead: der Editor springt schon ~15 px vorher an die nächste

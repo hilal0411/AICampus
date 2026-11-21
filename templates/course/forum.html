@@ -24,6 +24,33 @@
   </svg>
 {%- endmacro %}
 
+{# Eine Kanal-Zeile (Sidebar). Zeile = Div (Button darf nicht in <a> liegen).
+   Gemutet: gedimmt, Ungelesen-Badge grau statt rot. #}
+{% macro channel_row(ch) -%}
+<div class="forum-channel flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition
+            {% if active_channel and active_channel.id == ch.id %}bg-blue-50 text-blue-700 font-semibold
+            {% elif ch.unread_count %}font-semibold text-gray-900 hover:bg-gray-100
+            {% else %}text-gray-600 hover:bg-gray-100{% endif %}
+            {% if ch.muted %}opacity-60{% endif %}"
+     data-channel-id="{{ ch.id }}" data-muted="{{ '1' if ch.muted else '0' }}">
+  <a href="?channel={{ ch.id }}" class="flex items-center gap-1.5 flex-1 min-w-0">
+    <span class="text-gray-400 select-none">#</span>
+    <span class="flex-1 truncate">{{ ch.name }}</span>
+    {% if ch.unread_count %}
+    <span class="channel-unread inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full {% if ch.muted %}bg-gray-400{% else %}bg-red-500{% endif %} text-white text-[10px] font-bold leading-none shrink-0">
+      {{ ch.unread_count if ch.unread_count <= 99 else '99+' }}
+    </span>
+    {% endif %}
+    {% if ch.last_message_label %}<span class="text-[10px] text-gray-400 shrink-0">{{ ch.last_message_label }}</span>{% endif %}
+  </a>
+  <button type="button" class="forum-channel-mute w-5 h-5 shrink-0 flex items-center justify-center rounded text-xs text-gray-400 hover:bg-gray-200/60 transition"
+          data-channel-id="{{ ch.id }}"
+          title="{{ 'Kanal unmuten (wieder Benachrichtigungen erhalten)' if ch.muted else 'Kanal muten (keine Benachrichtigungen mehr)' }}">
+    {{ bell_icon(ch.muted) }}
+  </button>
+</div>
+{%- endmacro %}
+
 {% block extra_head %}
 <style>
   /* Mobil: Forum oben an die Tab-Leiste attachen (mb-6 der Leiste → 0;
@@ -55,39 +82,35 @@
         class="w-6 h-6 flex items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-700 text-lg leading-none transition">+</button>
     </div>
     <div class="forum-scroll flex-1 overflow-y-auto p-2 space-y-0.5">
-      {% for ch in forum_channels %}
-      {# Zeile = Div (Button darf nicht in <a> verschachtelt werden).
-         Gemutete Kanäle: gedimmt, Ungelesen-Badge grau statt rot
-         (Glocke + Forum-Tab-Badge bleiben abgemeldet). #}
-      <div class="forum-channel flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm transition
-                  {% if active_channel and active_channel.id == ch.id %}bg-blue-50 text-blue-700 font-semibold
-                  {% elif ch.unread_count %}font-semibold text-gray-900 hover:bg-gray-100
-                  {% else %}text-gray-600 hover:bg-gray-100{% endif %}
-                  {% if ch.muted %}opacity-60{% endif %}"
-           data-channel-id="{{ ch.id }}" data-muted="{{ '1' if ch.muted else '0' }}">
-        <a href="?channel={{ ch.id }}"
-           class="flex items-center gap-1.5 flex-1 min-w-0">
-          <span class="text-gray-400 select-none">#</span>
-          <span class="flex-1 truncate">{{ ch.name }}</span>
-          {# Ungelesen-Badge. Ist der Chat des aktiven Kanals sichtbar (Desktop
-             oder ?channel=), entfernt das Initial-Script das Badge vor dem ersten
-             Paint und markiert den Kanal als gelesen; auf Mobil ohne ?channel=
-             ist nur die Liste zu sehen und das Badge bleibt stehen. #}
-          {% if ch.unread_count %}
-          <span class="channel-unread inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full {% if ch.muted %}bg-gray-400{% else %}bg-red-500{% endif %} text-white text-[10px] font-bold leading-none shrink-0">
-            {{ ch.unread_count if ch.unread_count <= 99 else '99+' }}
-          </span>
-          {% endif %}
-          {% if ch.last_message_label %}<span class="text-[10px] text-gray-400 shrink-0">{{ ch.last_message_label }}</span>{% endif %}
-        </a>
-        <button type="button" class="forum-channel-mute w-5 h-5 shrink-0 flex items-center justify-center rounded text-xs text-gray-400 hover:bg-gray-200/60 transition"
-                data-channel-id="{{ ch.id }}"
-                 title="{{ 'Kanal unmuten (wieder Benachrichtigungen erhalten)' if ch.muted else 'Kanal muten (keine Benachrichtigungen mehr)' }}">
-          {{ bell_icon(ch.muted) }}
-        </button>
-      </div>
+      {% set active_channels = forum_channels | selectattr('muted', 'equalto', false) | list %}
+      {% set muted_channels = forum_channels | selectattr('muted', 'equalto', true) | list %}
+      {% set muted_unread_total = muted_channels | map(attribute='unread_count') | sum %}
+      {% if forum_channels %}
+      {% for ch in active_channels %}
+        {{ channel_row(ch) }}
       {% endfor %}
-      {% if not forum_channels %}
+
+      {# Stummgeschaltete Kanäle: nach unten, aufklappbar (default offen).
+         Chevron sitzt links, wo bei den anderen Kanälen das "#" ist; das Badge
+         zeigt die Gesamtzahl der noch ungelesenen Nachrichten in den
+         stummgeschalteten Kanälen. #}
+      <div id="muted-section-toggle"
+        class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-sm text-gray-500 select-none cursor-pointer transition hover:bg-gray-100 mt-1{% if not muted_channels %} hidden{% endif %}"
+        data-open="1" title="Stummgeschaltete Kanäle ein-/ausblenden">
+        <svg id="muted-section-chevron" class="w-4 h-4 shrink-0 text-gray-400 transition-transform rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        <span class="flex-1 truncate font-medium">Stummgeschaltete</span>
+        {% if muted_unread_total %}
+        <span id="muted-unread-total" class="muted-unread-total inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-gray-400 text-white text-[10px] font-bold leading-none shrink-0">
+          {{ muted_unread_total if muted_unread_total <= 99 else '99+' }}
+        </span>
+        {% endif %}
+      </div>
+      <div id="muted-section-list" class="space-y-0.5{% if not muted_channels %} hidden{% endif %}">
+        {% for ch in muted_channels %}
+          {{ channel_row(ch) }}
+        {% endfor %}
+      </div>
+      {% else %}
       <p class="px-2.5 py-2 text-xs text-gray-400">Noch keine Kanäle vorhanden.</p>
       {% endif %}
     </div>
@@ -143,6 +166,12 @@
 
     <!-- Eingabefeld -->
     <form id="forum-form" class="my-3 flex items-end gap-2 px-4 sm:px-0">
+      {# Emoji-Button öffnet den geteilten Picker (emoji-picker.js);
+         das Emoji wird an die Cursorposition eingefügt. #}
+      <button type="button" id="forum-emoji-btn" title="Emoji einfügen"
+        class="shrink-0 w-10 h-10 rounded-lg flex items-center justify-center text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>
+      </button>
       <textarea
         id="forum-input"
         rows="1"
@@ -186,6 +215,11 @@
   const activeChannelMuted = {% if active_channel and active_channel.muted %}true{% else %}false{% endif %};
   const forumBase = `/api/courses/${courseId}/forum`;
   const currentUserId = {{ current_user.id }};
+  // Ausgangs-Zustand aller Kanäle (Ungelesen-Zähler pro Kanal) — wird beim
+  // Pollen/SSE-Refresh durch setChannelBadge fortgeschrieben.
+  const initialChannels = {{ forum_channels | tojson }};
+  const channelUnread = {};
+  for (const ch of initialChannels) channelUnread[ch.id] = ch.unread_count || 0;
 
   const forumList = document.getElementById('forum-messages');
   const forumInput = document.getElementById('forum-input');
@@ -243,9 +277,10 @@
   }
 
   function forumAvatarHtml(m) {
+    // mt-1.5: Avatar sitzt tiefer, ausgerichtet auf die erste Textzeile.
     const inner = m.avatar
-      ? `<img src="${m.avatar}" alt="" class="w-9 h-9 rounded-full object-cover shrink-0">`
-      : '<div class="w-9 h-9 rounded-full bg-gray-200 flex items-center justify-center shrink-0">👤</div>';
+      ? `<img src="${m.avatar}" alt="" class="w-9 h-9 rounded-full object-cover shrink-0 mt-1.5">`
+      : '<div class="w-9 h-9 rounded-full bg-gray-200 flex items-center justify-center shrink-0 mt-1.5">👤</div>';
     return forumProfileLink(m, inner);
   }
 
@@ -256,9 +291,25 @@
     return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + time;
   }
 
+  // Reaktions-Leiste (Messenger-Stil): bei Hover oben rechts an der
+  // Nachricht; die 8 häufigsten Emojis direkt, „…" öffnet den vollen
+  // Picker (emoji-picker.js). Auf Touch-Geräten per Tap (s. unten).
+  function forumReactionBarHtml() {
+    const emojis = (window.EMOJIS_QUICK || [])
+      .map((e) => `<button type="button" class="react-emoji w-7 h-7 flex items-center justify-center rounded-md hover:bg-gray-100 transition text-base leading-none" data-emoji="${e}">${e}</button>`)
+      .join('');
+    // right-7: die Lösch-Spalte (✕, rechte Kante) bleibt frei klickbar.
+    return `<div class="react-bar absolute -top-3 right-7 z-10 flex items-center gap-0.5 bg-white border border-gray-200 rounded-lg shadow-md px-1 py-0.5
+                   opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition">
+      ${emojis}
+      <button type="button" class="react-more w-7 h-7 flex items-center justify-center rounded-md hover:bg-gray-100 transition text-gray-400 text-sm leading-none" title="Mehr Emojis">⋯</button>
+    </div>`;
+  }
+
   function forumMessageEl(m) {
     const el = document.createElement('div');
-    el.className = 'forum-message flex gap-3 group';
+    el.className = 'forum-message relative flex gap-3 group';
+    el.dataset.msgId = m.id;
     const roleClass = ROLE_STYLES[m.role] || 'bg-gray-100 text-gray-600';
     el.innerHTML = `
       ${forumAvatarHtml(m)}
@@ -274,11 +325,16 @@
           <span class="text-xs text-gray-400">${forumTimeLabel(m.created_at)}</span>
         </div>
         <div class="forum-content text-sm text-gray-700 break-words mt-0.5"></div>
+        <div class="forum-reactions flex flex-wrap gap-1 mt-1 hidden"></div>
       </div>
-       ${m.can_delete
-         ? `<button type="button" class="forum-delete opacity-0 group-hover:opacity-100 self-start mt-0.5 text-gray-300 hover:text-red-500 transition" data-id="${m.id}" title="Nachricht löschen">✕</button>`
-         : ''}
+      <div class="flex flex-col gap-0.5 self-start mt-0.5">
+        ${m.can_delete
+          ? `<button type="button" class="forum-delete opacity-0 group-hover:opacity-100 text-gray-300 hover:text-red-500 transition" data-id="${m.id}" title="Nachricht löschen">✕</button>`
+          : ''}
+      </div>
+      ${forumReactionBarHtml()}
     `;
+    renderForumReactions(el.querySelector('.forum-reactions'), m.reactions);
     // Markdown + KaTeX + Querverweise: derselbe Renderer wie Skript/Slides
     // (breaks: einzelne Zeilenumbrüche bleiben, wie im Chat gewohnt).
     // Kein Zwischen-Rohtext: der Initial-Load wartet auf die Refmaps (s. u.),
@@ -384,8 +440,77 @@
     if (chatVisible()) markChannelRead();
   }
 
-  // ─── Löschen (Event-Delegation) ──────────────────────────────
+  // ─── Emoji-Reaktionen (Messenger-Stil) ─────────────────────────
+  function renderForumReactions(container, reactions) {
+    if (!container) return;
+    container.innerHTML = (reactions || []).map((r) => {
+      const names = (r.users || []).map((u) => escapeHtml(u.name)).join(', ');
+      return `<button type="button" class="react-chip inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs border transition ${
+        r.mine ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-gray-100 border-gray-200 text-gray-600 hover:bg-gray-200'
+      }" data-emoji="${r.emoji}" title="${names}">${r.emoji} <span class="font-semibold">${r.count}</span></button>`;
+    }).join('');
+    container.classList.toggle('hidden', !(reactions || []).length);
+  }
+
+  function updateForumReactionsDom(messageId, reactions) {
+    const el = forumList.querySelector(`.forum-message[data-msg-id="${messageId}"]`);
+    if (el) renderForumReactions(el.querySelector('.forum-reactions'), reactions);
+  }
+
+  async function toggleForumReaction(messageId, emoji) {
+    if (activeChannelId == null) return;
+    try {
+      const res = await fetch(`${forumBase}/channels/${activeChannelId}/messages/${messageId}/reactions`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emoji }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.detail || 'Reaktion fehlgeschlagen.', 'error');
+        return;
+      }
+      updateForumReactionsDom(messageId, (await res.json()).reactions);
+    } catch (err) {
+      showToast('Fehler: ' + err.message, 'error');
+    }
+  }
+
+  async function refreshForumReactions(messageId) {
+    // Nach einem Live-Reaktions-Event: Stand der einen Nachricht nachladen
+    // (taucht im after_id-Poll nicht auf — der holt nur neuere Nachrichten).
+    if (activeChannelId == null) return;
+    try {
+      const res = await fetch(`${forumBase}/channels/${activeChannelId}/messages/${messageId}/reactions`, { credentials: 'same-origin' });
+      if (res.ok) updateForumReactionsDom(messageId, (await res.json()).reactions);
+    } catch { /* kein Netz — nächster Poll/Reload zeigt den Stand */ }
+  }
+
+  // ─── Löschen / Reagieren (Event-Delegation) ───────────────────
+  function closeForumReactionBars() {
+    document.querySelectorAll('#forum-messages .react-bar.force-visible').forEach((b) => b.classList.remove('force-visible'));
+  }
   forumList.addEventListener('click', async (e) => {
+    const chip = e.target.closest('.react-chip');
+    if (chip) {
+      const msgEl = chip.closest('.forum-message');
+      if (msgEl) { toggleForumReaction(Number(msgEl.dataset.msgId), chip.dataset.emoji); closeForumReactionBars(); }
+      return;
+    }
+    // Leisten-Emoji (Hover-Leiste) = Toggle; „…" = voller Picker
+    const barEmoji = e.target.closest('.react-emoji');
+    if (barEmoji) {
+      const msgEl = barEmoji.closest('.forum-message');
+      if (msgEl) { toggleForumReaction(Number(msgEl.dataset.msgId), barEmoji.dataset.emoji); closeForumReactionBars(); }
+      return;
+    }
+    const more = e.target.closest('.react-more');
+    if (more) {
+      const msgEl = more.closest('.forum-message');
+      if (msgEl) emojiPicker.open(more, (emoji) => { toggleForumReaction(Number(msgEl.dataset.msgId), emoji); closeForumReactionBars(); });
+      return;
+    }
     const btn = e.target.closest('.forum-delete');
     if (!btn) return;
     if (!confirm('Diese Nachricht wirklich löschen?')) return;
@@ -404,6 +529,21 @@
       showToast('Fehler: ' + err.message, 'error');
     }
   });
+
+  // Touch (kein Hover): Tap auf die Nachricht toggelt die Reaktions-Leiste,
+  // Tap woanders/andere Nachricht schließt sie.
+  if (window.matchMedia('(hover: none)').matches) {
+    forumList.addEventListener('click', (e) => {
+      if (e.target.closest('.react-bar')) return; // Bar-Interaktion läuft oben
+      const msgEl = e.target.closest('.forum-message');
+      if (!msgEl) return;
+      const bar = msgEl.querySelector('.react-bar');
+      if (!bar) return;
+      const wasVisible = bar.classList.contains('force-visible');
+      closeForumReactionBars();
+      if (!wasVisible) bar.classList.add('force-visible');
+    });
+  }
 
   // ─── Senden ──────────────────────────────────────────────────
   forumForm.addEventListener('submit', async (e) => {
@@ -452,6 +592,14 @@
     forumInput.style.height = Math.min(forumInput.scrollHeight + border, 160) + 'px';
   });
 
+  // Emoji-Button: Picker öffnen, Auswahl an die Cursorposition einfügen.
+  const forumEmojiBtn = document.getElementById('forum-emoji-btn');
+  if (forumEmojiBtn) {
+    forumEmojiBtn.addEventListener('click', () => {
+      emojiPicker.open(forumEmojiBtn, (emoji) => insertEmojiAtCursor(forumInput, emoji));
+    });
+  }
+
   // ─── Polling: neue Nachrichten alle 4 s ──────────────────────
   let forumPolling = false;
   async function pollForum() {
@@ -485,14 +633,39 @@
   // Zusätzlich: „read“-Events (z. B. „Alle als gelesen markieren“ in
   // der Glocke, auch aus anderem Tab) → Kanal-Badges + Forum-Tab-Badge
   // serverseitig neu laden.
+  // Gesamt-Badge im "Stummgeschaltete"-Header: Summe der noch ungelesenen
+  // Nachrichten über alle gemuteten Kanäle (analog zu den einzelnen Kanal-Badges).
+  function updateMutedTotalBadge() {
+    const toggle = document.getElementById('muted-section-toggle');
+    if (!toggle) return;
+    let total = 0;
+    document.querySelectorAll('.forum-channel[data-muted="1"]').forEach((row) => {
+      total += channelUnread[row.dataset.channelId] || 0;
+    });
+    let badge = document.getElementById('muted-unread-total');
+    if (!total) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.id = 'muted-unread-total';
+      badge.className = 'muted-unread-total inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-gray-400 text-white text-[10px] font-bold leading-none shrink-0';
+      toggle.appendChild(badge);
+    }
+    badge.textContent = total > 99 ? '99+' : String(total);
+  }
+
   // Sidebar-Badge eines Kanals auf Server-Stand setzen (0 → entfernen).
   function setChannelBadge(channelId, count) {
+    channelUnread[channelId] = count || 0;
     const row = document.querySelector(`.forum-channel[data-channel-id="${channelId}"]`);
-    if (!row) return;
+    if (!row) { updateMutedTotalBadge(); return; }
     let badge = row.querySelector('.channel-unread');
     if (!count) {
       if (badge) badge.remove();
       if (!row.classList.contains('bg-blue-50')) row.classList.remove('font-semibold', 'text-gray-900');
+      updateMutedTotalBadge();
       return;
     }
     if (!badge) {
@@ -505,6 +678,7 @@
     }
     badge.textContent = count > 99 ? '99+' : String(count);
     if (!row.classList.contains('bg-blue-50')) row.classList.add('font-semibold', 'text-gray-900');
+    updateMutedTotalBadge();
   }
 
   // Forum-Tab-Badge = Summe der Ungelesen über alle nicht-gemuteten Kanäle
@@ -540,17 +714,19 @@
   }
 
   try {
-    const forumEs = new EventSource('/api/notifications/stream');
-    forumEs.onmessage = (e) => {
+    const forumEs = window.aicampusStream();   // geteilter EventSource (base.html)
+    if (forumEs) forumEs.addEventListener('message', (e) => {
       try {
         const data = JSON.parse(e.data);
         if (data.event === 'forum_message' && data.course_id === courseId && data.channel_id === activeChannelId) {
           pollForum();
+        } else if (data.event === 'forum_reaction' && data.course_id === courseId && data.channel_id === activeChannelId) {
+          refreshForumReactions(data.message_id);
         } else if (data.event === 'read') {
           refreshForumBadges();
         }
       } catch { /* fremdes/ungültiges Event ignorieren */ }
-    };
+    });
   } catch { /* EventSource unsupported → reines Polling */ }
 
   // ─── Kanäle: anlegen / umbenennen / löschen ──────────────────
@@ -668,6 +844,24 @@
         // enthaltenen Ungelesen hier korrigieren (Sidebar-Badge bleibt).
         reduceForumTabBadge(parseInt(badge.textContent.replace('+', ''), 10));
       }
+      // Muten → Zeile in den "Stummgeschaltete"-Block (unten) verschieben;
+      // Unmuten → zurück an die aktiven Kanäle (vor dem Block).
+      const mutedList = document.getElementById('muted-section-list');
+      const mutedToggleEl = document.getElementById('muted-section-toggle');
+      if (mutedList && mutedToggleEl) {
+        if (nowMuted) {
+          mutedList.appendChild(row);
+          mutedList.classList.remove('hidden');
+          mutedToggleEl.classList.remove('hidden');
+        } else {
+          mutedToggleEl.before(row);
+          if (!mutedList.querySelector('.forum-channel')) {
+            mutedList.classList.add('hidden');
+            mutedToggleEl.classList.add('hidden');
+          }
+        }
+      }
+      updateMutedTotalBadge();
     }
     document
       .querySelectorAll(`.forum-channel-mute[data-channel-id="${channelId}"], .forum-channel-mute-head[data-channel-id="${channelId}"]`)
@@ -684,6 +878,19 @@
       toggleChannelMute(parseInt(btn.dataset.channelId, 10));
     });
   });
+
+  // "Stummgeschaltete"-Dropdown: Block ein-/ausklappen (Chevron dreht sich).
+  const mutedSectionToggle = document.getElementById('muted-section-toggle');
+  if (mutedSectionToggle) {
+    mutedSectionToggle.addEventListener('click', () => {
+      const open = mutedSectionToggle.dataset.open === '1';
+      mutedSectionToggle.dataset.open = open ? '0' : '1';
+      const list = document.getElementById('muted-section-list');
+      const chevron = document.getElementById('muted-section-chevron');
+      if (list) list.classList.toggle('hidden', open);
+      if (chevron) chevron.classList.toggle('rotate-90', !open);
+    });
+  }
 
   // ─── Initial-Render ──────────────────────────────────────────
   if (activeChannelId != null) {

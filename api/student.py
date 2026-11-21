@@ -25,10 +25,12 @@ from compute_agent.auth import make_token
 from config import SUBMISSION_DIR, UPLOAD_MAX_FILE_BYTES
 from database.base import engine, get_session
 from database.models import (
+    Challenge,
     Notification,
     User, Task, Submission, Feedback, HintExchange, ScriptSection,
     TaskDraft, TaskType, SubmissionStatus, FeedbackSource,
     Course, UserCourse, CourseRole, WorkspaceRun, GlobalUserRole,
+    HandwritingConversion,
 )
 from services import notifications
 from services import upload_service
@@ -39,12 +41,12 @@ from services.compute_client import (
 )
 from services.grading_service import GradingService
 from services.import_service import spawn_job
-from services.timeutil import deadline_iso, parse_deadline, utc_iso
+from services.timeutil import deadline_expired, deadline_iso, parse_deadline, utc_iso
 from services.mc_service import McValidationError, grade_mc, mc_report_summary, parse_mc_data
 from services.llm_service import LLMService
 from services.media_service import all_media_for_course
 from services.settings_resolver import get_effective_llm_config
-from services.task_filter import multi_keyword_matches
+from services.task_filter import multi_keyword_matches, parse_type_filter, task_matches_challenge
 from services.workspace_service import (
     MAX_FILE_BYTES,
     delete_workspace_backup,
@@ -53,6 +55,7 @@ from services.workspace_service import (
     file_disk_path,
     snapshot_list_files,
     snapshot_read_file,
+    workspace_backup_tar,
     workspace_key,
     workspace_service,
 )
@@ -324,6 +327,11 @@ async def submit_solution(
     # Type narrowing: Nach refresh() ist die ID gesetzt
     assert submission.id is not None
 
+    # Handschrift-Konvertierungen seit der letzten Einreichung dieser Aufgabe
+    # mit dieser Einreichung verknüpfen (Begleitforschung).
+    if task.task_type.value == "text":
+        _link_handwriting_conversions(session, user.id, task.id, submission.id)
+
     # Workspace-Aufgabe: Loesung = ganzes /workspace-Volume → Snapshot aus
     # dem Student-Container sichern und an die Einreichung hängen. Bei
     # Fehlschlag wird die Einreichung verworfen (kein „verlorener“ Versuch).
@@ -490,6 +498,13 @@ def _discard_submission(session: Session, submission: Submission) -> None:
         select(WorkspaceRun).where(WorkspaceRun.submission_id == submission.id)
     ).all():
         run.submission_id = None
+    # Handschrift-Protokoll-Zeilen lösen (FK, sonst schlägt das Löschen
+    # fehl und die Einreichung bleibt als PENDING-Versuch hängen)
+    session.exec(
+        update(HandwritingConversion)
+        .where(HandwritingConversion.submission_id == submission.id)
+        .values(submission_id=None)
+    )
     if submission.workspace_snapshot:
         # Snapshot (data/submissions/{id}/) von der Platte räumen
         shutil.rmtree(SUBMISSION_DIR / str(submission.id), ignore_errors=True)
@@ -1015,6 +1030,34 @@ async def get_my_submissions(
     }
 
 
+def _filter_status(tasks: list[Task], session: Session, user_id: int, status_filter: str) -> list[Task]:
+    """Aufgaben nach Bearbeitungsstatus filtern (komma-getrennte Werte, UND-verknüpft).
+
+    'open': noch bearbeitbar (Restversuche vorhanden UND Deadline nicht abgelaufen).
+    'processed': mindestens eine eigene Einreichung vorhanden.
+    'unprocessed': keine eigene Einreichung vorhanden.
+    """
+    statuses = {s for s in status_filter.split(",") if s}
+    result = []
+    for t in tasks:
+        used = session.exec(
+            select(Submission)
+            .where(Submission.task_id == t.id)
+            .where(Submission.student_id == user_id)
+        ).all()
+        if "processed" in statuses and not used:
+            continue
+        if "unprocessed" in statuses and used:
+            continue
+        if "open" in statuses:
+            if deadline_expired(t.deadline):
+                continue
+            if t.max_attempts is not None and len(used) >= t.max_attempts:
+                continue
+        result.append(t)
+    return result
+
+
 @router.get("/courses/{course_id}/my-points")
 async def get_my_points(
     course_id: int,
@@ -1039,93 +1082,106 @@ async def get_my_points(
     # Filter aus Query-Parametern
     filter_text = request.query_params.get("filter_text", "").strip()
     type_filter = request.query_params.get("type_filter", "").strip()
+    status_filter = request.query_params.get("status", "").strip()
 
-    tasks = session.exec(
+    all_tasks = session.exec(
         select(Task)
         .where(Task.course_id == course_id)
         .where(Task.is_visible == True)
         .order_by(Task.display_order.asc())  # type: ignore[attr-defined]
     ).all()
+    tasks = all_tasks
 
     if filter_text:
         tasks = [t for t in tasks if multi_keyword_matches(t.title, filter_text)]
-    if type_filter:
-        tasks = [t for t in tasks if t.task_type.value == type_filter]
+    type_values = parse_type_filter(type_filter)
+    if type_values:
+        tasks = [t for t in tasks if t.task_type.value in type_values]
+    if status_filter:
+        tasks = _filter_status(tasks, session, user.id, status_filter)
+
+    # Batched: alle Einreichungen (gefilterte Aufgaben x alle Kurs-Studenten)
+    # in 2 Queries statt einer pro (Student x Aufgabe) — deckt die eigene
+    # Aufgabenliste UND das Kurs-Perzentil ab.
+    student_members = session.exec(
+        select(UserCourse)
+        .where(UserCourse.course_id == course_id)
+        .where(UserCourse.role_in_course == CourseRole.STUDENT)
+    ).all()
+    student_ids = [m.user_id for m in student_members]
+    if user.id not in student_ids:
+        student_ids.append(user.id)
+    # ALLLE sichtbaren Tasks (nicht nur die gefilterten): die Challenges
+    # haben eigene Tasks-Mengen, unabhängig vom Seiten-Filter.
+    task_ids = [t.id for t in all_tasks]
+
+    pair_count: dict[tuple[int, int], int] = {}   # Anzahl Versuche je (Student, Aufgabe)
+    pair_latest: dict[tuple[int, int], int] = {}   # id der neuesten Einreichung je Paar
+    if task_ids and student_ids:
+        rows = session.execute(
+            select(
+                Submission.student_id,
+                Submission.task_id,
+                Submission.id,
+                Submission.submitted_at,
+            )
+            .where(Submission.task_id.in_(task_ids))  # type: ignore[attr-defined]
+            .where(Submission.student_id.in_(student_ids))  # type: ignore[attr-defined]
+            .order_by(Submission.submitted_at.asc(), Submission.id.asc())  # type: ignore[attr-defined]
+        ).all()
+        for _sid, _tid, _sub_id, _sub_at in rows:
+            key = (_sid, _tid)
+            pair_count[key] = pair_count.get(key, 0) + 1
+            pair_latest[key] = _sub_id  # aufsteigend → letztes gewinnt
+
+    latest_ids = list(pair_latest.values())
+    fb_by_sub: dict[int, list[Feedback]] = {}
+    if latest_ids:
+        for fb in session.exec(
+            select(Feedback).where(Feedback.submission_id.in_(latest_ids))  # type: ignore[attr-defined]
+        ).all():
+            fb_by_sub.setdefault(fb.submission_id, []).append(fb)
+
+    def _points_for(sid: int, tid: int) -> float:
+        latest_id = pair_latest.get((sid, tid))
+        if latest_id is None:
+            return 0.0
+        hp = lp = 0.0
+        ov = False
+        for fb in fb_by_sub.get(latest_id, []):
+            if fb.source == FeedbackSource.HUMAN:
+                hp = max(hp, fb.points_earned)
+                ov = True
+            else:
+                lp = max(lp, fb.points_earned)
+        return hp if ov else lp
 
     task_list = []
     total_points = 0.0
     max_points = 0
-
     for task in tasks:
         max_points += task.max_points
-        subs = session.exec(
-            select(Submission)
-            .where(Submission.task_id == task.id)
-            .where(Submission.student_id == user.id)
-            .order_by(Submission.submitted_at.desc())  # type: ignore[attr-defined]
-        ).all()
-
-        human_points = 0.0
-        llm_points = 0.0
-        override_exists = False
-        has_feedback = False
-        if subs:
-            latest_sub = subs[0]  # newest
-            for fb in latest_sub.feedback_list:
-                has_feedback = True
-                if fb.source == FeedbackSource.HUMAN:
-                    human_points = max(human_points, fb.points_earned)
-                    override_exists = True
-                else:
-                    llm_points = max(llm_points, fb.points_earned)
-        my_points = human_points if override_exists else llm_points
-
+        my_points = _points_for(user.id, task.id)
         total_points += my_points
-
+        latest_id = pair_latest.get((user.id, task.id))
         task_list.append({
             "id": task.id,
             "title": task.title,
             "task_type": task.task_type.value,
             "max_points": task.max_points,
             "max_attempts": task.max_attempts,
-            "attempts_used": len(subs),
+            "attempts_used": pair_count.get((user.id, task.id), 0),
             "deadline": deadline_iso(task.deadline),
             "my_points": my_points,
-            "has_feedback": has_feedback,
+            "has_feedback": bool(fb_by_sub.get(latest_id, [])) if latest_id is not None else False,
         })
 
-    # Berechne Perzentil im Kurs: Gesamtpunkte der gefilterten Aufgaben vergleichen
-    student_members = session.exec(
-        select(UserCourse)
-        .where(UserCourse.course_id == course_id)
-        .where(UserCourse.role_in_course == CourseRole.STUDENT)
-    ).all()
-
-    other_total_scores = []
-    for member in student_members:
-        if member.user_id == user.id:
-            continue
-        member_total = 0.0
-        for task in tasks:  # Gefilterte Aufgaben (konsistent mit total_points)
-            m_subs = session.exec(
-                select(Submission)
-                .where(Submission.task_id == task.id)
-                .where(Submission.student_id == member.user_id)
-                .order_by(Submission.submitted_at.desc())  # type: ignore[attr-defined]
-            ).all()
-            if m_subs:
-                m_latest = m_subs[0]
-                m_human = 0.0
-                m_llm = 0.0
-                m_override = False
-                for fb in m_latest.feedback_list:
-                    if fb.source == FeedbackSource.HUMAN:
-                        m_human = max(m_human, fb.points_earned)
-                        m_override = True
-                    else:
-                        m_llm = max(m_llm, fb.points_earned)
-                member_total += m_human if m_override else m_llm
-        other_total_scores.append(member_total)
+    # Perzentil: Gesamtpunkte der anderen Studenten über die gefilterten Aufgaben
+    other_total_scores = [
+        sum(_points_for(m.user_id, t.id) for t in tasks)
+        for m in student_members
+        if m.user_id != user.id
+    ]
 
     below = sum(1 for s in other_total_scores if s < total_points)
     equal = sum(1 for s in other_total_scores if s == total_points)
@@ -1138,6 +1194,43 @@ async def get_my_points(
     all_scores = other_total_scores + [total_points]
     group_avg = round(sum(all_scores) / len(all_scores), 1)
 
+    # Challenges (benannte Filter — eigene Tasks-Menge aus all_tasks,
+    # dieselben Statistik-Formeln wie oben; s. docs/LLM-plans/challenges.md)
+    challenges_out = []
+    challenges = session.exec(
+        select(Challenge)
+        .where(Challenge.course_id == course_id)  # type: ignore[arg-type]
+        .order_by(Challenge.name.collate("NOCASE"))  # type: ignore[union-attr]
+    ).all()
+    for ch in challenges:
+        ch_tasks = [t for t in all_tasks if task_matches_challenge(t, ch.filter_text, ch.type_filter)]
+        if not ch_tasks:
+            continue  # keine matchenden Tasks → für Studenten unsichtbar
+        ch_max = sum(t.max_points for t in ch_tasks)
+        ch_total = sum(_points_for(user.id, t.id) for t in ch_tasks)
+        ch_other_scores = [
+            sum(_points_for(m.user_id, t.id) for t in ch_tasks)
+            for m in student_members
+            if m.user_id != user.id
+        ]
+        ch_below = sum(1 for s in ch_other_scores if s < ch_total)
+        ch_equal = sum(1 for s in ch_other_scores if s == ch_total)
+        ch_percentile = round((ch_below + 0.5 * ch_equal) / len(ch_other_scores) * 100) if ch_other_scores else 100
+        ch_all = ch_other_scores + [ch_total]
+        ch_avg = round(sum(ch_all) / len(ch_all), 1)
+        challenges_out.append({
+            "id": ch.id,
+            "name": ch.name,
+            "total_points": round(ch_total, 1),
+            "max_points": ch_max,
+            "percentage": round(ch_total / ch_max * 100, 1) if ch_max else 0,
+            "course_percentile": ch_percentile,
+            "group_avg": ch_avg,
+            # Client: Klick auf die Challenge setzt diesen Filter (Suche + Typ)
+            "filter_text": ch.filter_text or "",
+            "type_filter": ch.type_filter or "",
+        })
+
     return {
         "total_points": round(total_points, 1),
         "max_points": max_points,
@@ -1145,12 +1238,81 @@ async def get_my_points(
         "course_percentile": course_percentile,
         "group_avg": group_avg,
         "tasks": task_list,
+        "challenges": challenges_out,
     }
 
 
 # =================================================================
 # FOTO -> LATEX KONVERTIERUNG
 # =================================================================
+
+def _resolve_handwriting_task(
+    session: Session, user: User, raw_task_id
+) -> tuple[Optional[int], Optional[int]]:
+    """task_id aus dem Request validieren → (task_id, course_id) oder (None, None).
+
+    Nur Aufgaben eines Kurses, in dem der User Mitglied ist, werden übernommen.
+    """
+    try:
+        task_id = int(raw_task_id) if raw_task_id is not None else None
+    except (TypeError, ValueError):
+        return None, None
+    if task_id is None:
+        return None, None
+    task = session.get(Task, task_id)
+    if not task or not _check_course_access(session, user, task.course_id):
+        return None, None
+    return task.id, task.course_id
+
+
+def _record_handwriting_conversion(
+    user_id: Optional[int],
+    course_id: Optional[int],
+    task_id: Optional[int],
+    source: str,
+    success: bool,
+    latency_ms: int,
+    image_kb: int,
+) -> None:
+    """Hängt einen Eintrag an das Handschrift-Nutzungsprotokoll an.
+
+    Eigene Session (die Request-Session wurde vor dem LLM-Call zurückgesetzt).
+    Fehler beim Protokollieren dürfen die Konvertierung nie scheitern lassen.
+    """
+    if user_id is None:
+        return
+    try:
+        with Session(engine) as log_session:
+            log_session.add(HandwritingConversion(
+                user_id=user_id,
+                course_id=course_id,
+                task_id=task_id,
+                source=source,
+                success=success,
+                latency_ms=latency_ms,
+                image_kb=image_kb,
+            ))
+            log_session.commit()
+    except Exception as e:
+        logger.warning(f"Handschrift-Protokoll: Eintrag konnte nicht gespeichert werden: {e}")
+
+
+def _link_handwriting_conversions(session: Session, user_id: int, task_id: int, submission_id: int) -> None:
+    """Ordnet alle noch offenen Konvertierungen (submission_id IS NULL) dieses
+    Users für diese Aufgabe der gerade erzeugten Einreichung zu."""
+    try:
+        session.exec(
+            update(HandwritingConversion)
+            .where(HandwritingConversion.user_id == user_id)
+            .where(HandwritingConversion.task_id == task_id)
+            .where(HandwritingConversion.submission_id.is_(None))  # type: ignore[union-attr]
+            .values(submission_id=submission_id)
+        )
+        session.commit()
+    except Exception as e:
+        session.rollback()
+        logger.warning(f"Handschrift-Protokoll: Verknüpfung mit Einreichung {submission_id} fehlgeschlagen: {e}")
+
 
 @router.post("/latex-from-image")
 async def latex_from_image(
@@ -1169,6 +1331,12 @@ async def latex_from_image(
     if not image_base64:
         raise HTTPException(400, "Kein Bild uebergeben.")
 
+    # Kontext fürs Nutzungs-Protokoll (optional, ältere Clients senden ihn nicht).
+    # Ein ungültiger/fremder task_id-Wert führt NICHT zum Fehler — die
+    # Konvertierung läuft weiter, protokolliert wird dann ohne Aufgabenbezug.
+    log_task_id, log_course_id = _resolve_handwriting_task(session, user, body.get("task_id"))
+    log_source = body.get("source") if body.get("source") in ("photo", "draw") else "unknown"
+
     # Resolve effektive LLM-Config (wird vom LLM-Service genutzt)
     llm_cfg = get_effective_llm_config(session)
 
@@ -1181,6 +1349,16 @@ async def latex_from_image(
         image_base64=image_base64,
         mime_type=mime_type,
         config=llm_cfg,
+    )
+
+    _record_handwriting_conversion(
+        user_id=user.id,
+        course_id=log_course_id,
+        task_id=log_task_id,
+        source=log_source,
+        success=bool(result.get("success")),
+        latency_ms=int(result.get("latency_ms", 0) or 0),
+        image_kb=len(image_base64) * 3 // 4 // 1024,
     )
 
     if not result.get("success"):
@@ -1357,10 +1535,47 @@ async def request_hint(
             + "\nEin inhaltlich passendes Medium aus dieser Liste DARFST du im Hinweis einbinden (max. 1) — verwende dafür exakt den angegebenen /media/-Pfad. Erfinde KEINE anderen Medien-Pfade."
         )
 
+    # Workspace: aktueller Code für den Hinweis. DB-Teile VOR dem Rollback
+    # sammeln (Agent-Auswahl + Access-Filter) — die langsamen Agent-Reads
+    # bzw. Sleep-Backup-Tar-Extraktion laufen danach ohne offene Session.
+    ws_agent = None
+    ws_folder_map: dict[str, str] = {}
+    ws_file_access: dict[str, str] = {}
+    if task.task_type.value == "workspace":
+        ws_agent = workspace_service.pick_task_agent(session, task)
+        ws_folder_map = workspace_service.folder_map(session, task)
+        ws_file_access = {
+            f.path: f.access for f in workspace_service.task_files(session, task)
+        }
+
     # DB-Connection vor dem langen LLM-Call freigeben (sonst hält die
     # Session sie die gesamte Generierung; s. database/base.py). Der
     # Rollback beendet nur das Read-Transaction — ORM-Objekte bleiben nutzbar.
     session.rollback()
+
+    # Workspace: Code-Kontext bauen (live Container → Sleep-Backup).
+    # Nichts lesbar (z. B. Workspace gestoppt) → explizite Nachricht,
+    # damit das LLM den Studenten auf den Workspace-Start hinweist,
+    # statt blind ohne Code zu antworten.
+    ws_files_context = ""
+    if task.task_type.value == "workspace":
+        ws_files, ws_code_readable = await asyncio.to_thread(
+            workspace_service.hint_file_context, task, user.id,
+            ws_agent, ws_folder_map, ws_file_access)
+        if ws_files:
+            ws_files_context = (
+                "AKTUELLE CODE-DATEIEN DES STUDENTEN (Workspace, aktueller "
+                "Stand — nur studentensichtbare Dateien):\n" + ws_files
+            )
+        elif not ws_code_readable:
+            ws_files_context = (
+                "CODE DES STUDENTEN NICHT VERFÜGBAR: Der aktuelle Code "
+                "konnte nicht geladen werden, weil der Workspace nicht "
+                "läuft (oder nicht lesbar ist). Falls du den Code "
+                "benötigst, um die Frage zu beantworten, fordere den "
+                "Studenten auf, den Workspace zu starten (▶ Starten) "
+                "und danach erneut zu fragen."
+            )
 
     # Rufe LLM fuer sokratischen Hinweis auf
     result = await llm_service.generate_socratic_hint(
@@ -1377,6 +1592,7 @@ async def request_hint(
         script_context=script_context,
         media_context=media_context,
         mc_context=mc_context,
+        workspace_files=ws_files_context,
         config=llm_cfg,
     )
 
@@ -1475,6 +1691,7 @@ async def generate_student_report(
     # Filter aus Query-Parametern (identisch zu Tutor-Overview)
     filter_text = request.query_params.get("filter_text", "").strip()
     type_filter = request.query_params.get("type_filter", "").strip()
+    status_filter = request.query_params.get("status", "").strip()
 
     # Alle sichtbaren Aufgaben des Kurses
     tasks = list(session.exec(
@@ -1486,8 +1703,11 @@ async def generate_student_report(
 
     if filter_text:
         tasks = [t for t in tasks if multi_keyword_matches(t.title, filter_text)]
-    if type_filter:
-        tasks = [t for t in tasks if t.task_type.value == type_filter]
+    type_values = parse_type_filter(type_filter)
+    if type_values:
+        tasks = [t for t in tasks if t.task_type.value in type_values]
+    if status_filter:
+        tasks = _filter_status(tasks, session, user.id, status_filter)
 
     if not tasks:
         raise HTTPException(400, "Keine Aufgaben gefunden. Passe den Filter an.")
@@ -1691,6 +1911,18 @@ def _ws_effective_access(session: Session, task: Task, path: str) -> str:
     return effective_file_access(path, file_acc.get(path), fm)
 
 
+def _ws_backup_rel(task: Task, user: User) -> Optional[str]:
+    """Sleep-Backup-Tar als snapshot_rel (None = nicht vorhanden).
+
+    Read-only-Fallback für gestoppte/slepte Workspaces: die Files-
+    Endpoints servieren dann aus dem Backup (Dateibaum + Inhalte),
+    statt 409 zu werfen — der Student sieht seinen Stand bis zum
+    ▶ Starten."""
+    key = _ws_key(task, user)
+    return (f"workspace_backups/{key}.tar.gz"
+            if workspace_backup_tar(key).is_file() else None)
+
+
 def _ws_require_writable(session: Session, task: Task, path: str) -> None:
     """Studenten schreiben nur Dateien der effektiven Klasse ✏️ edit:
     👤-Dateien existieren für sie nicht (404), 🔒-Dateien sind read-only (403)."""
@@ -1751,6 +1983,12 @@ async def workspace_status(
         out["container"] = {"state": ws.get("state"),
                             "fresh": bool(ws.get("fresh")),
                             "held": ws.get("held")}
+        # Gestoppt/slept: Dateibaum/Inhalte kommen read-only aus dem
+        # Sleep-Backup (falls vorhanden) — Files-Endpoints fallen
+        # darauf zurück; die UI zeigt die Dateien statt "geladen …".
+        if str(ws.get("state")) != "running":
+            out["container"]["files_from_backup"] = (
+                workspace_backup_tar(_ws_key(task, user)).is_file())
         assets = await asyncio.to_thread(client.list_assets, task.course_id, task.id)
         out["assets"] = [{"path": a.get("path"), "size": a.get("size")} for a in assets]
         # Disk-Quota-Status (Usage/Quota/over) — isoliert, damit ein
@@ -1922,14 +2160,22 @@ async def workspace_list_files(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Dateiliste des eigenen Containers (/workspace)."""
+    """Dateiliste des eigenen Containers (/workspace).
+
+    Gestoppt/slept: Read-only-Fallback aus dem Sleep-Backup-Tar
+    (statt 409) — der Dateibaum zeigt den Stand bis zum ▶ Starten."""
     task = await _load_ws_task(task_id, session, user)
     client = _ws_client_or_error(session, task)
     key = _ws_key(task, user)
+    from_backup = False
     try:
         files = await asyncio.to_thread(client.list_files, key)
     except ComputeAgentError as e:
-        raise _agent_http(e)
+        backup = _ws_backup_rel(task, user)
+        if backup is None:
+            raise _agent_http(e)
+        files = await asyncio.to_thread(snapshot_list_files, backup)
+        from_backup = True
     # Effektive Zugriffs-Klasse je Datei (effektiv inkl. Ordner-Erbung;
     # 👤-Dateien fehlen im Container automatisch) + gepflegte
     # (Tutor-)Reihenfolge sort_order aus der DB.
@@ -1948,6 +2194,14 @@ async def workspace_list_files(
         vol_dirs = await asyncio.to_thread(client.list_dirs, key)
     except ComputeAgentError:
         vol_dirs = []
+    if not vol_dirs:
+        # Backup-Fallback (oder leeres Volume): Ordner aus den Pfaden,
+        # damit implizite Verzeichnisse im Baum sichtbar bleiben.
+        vol_dirs = sorted({
+            "/".join(str(f.get("path") or "").split("/")[:-1])
+            for f in files
+            if "/" in str(f.get("path") or "")
+        })
     folder_paths = set(fm)
     for d in vol_dirs:
         if d and d not in folder_paths:
@@ -1965,6 +2219,7 @@ async def workspace_list_files(
             "folders": out_folders,
             "folder_order": workspace_service.order_map(session, task),
             "total": sum(f.get("size", 0) for f in files),
+            "from_backup": from_backup,
         },
         headers={"Cache-Control": "no-store"},
     )
@@ -1977,7 +2232,9 @@ async def workspace_read_file(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Datei-Inhalt laden (für den Editor). Binarys: als octet-stream."""
+    """Datei-Inhalt laden (für den Editor). Binarys: als octet-stream.
+
+    Gestoppt/slept: Read-only-Fallback aus dem Sleep-Backup-Tar."""
     task = await _load_ws_task(task_id, session, user)
     client = _ws_client_or_error(session, task)
     key = _ws_key(task, user)
@@ -1985,7 +2242,12 @@ async def workspace_read_file(
     try:
         data = await asyncio.to_thread(client.read_file, key, p)
     except ComputeAgentError as e:
-        raise _agent_http(e)
+        backup = _ws_backup_rel(task, user)
+        if backup is None:
+            raise _agent_http(e)
+        data = await asyncio.to_thread(snapshot_read_file, backup, p)
+        if data is None:
+            raise HTTPException(404, "Datei nicht gefunden.")
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(413, "Datei zu groß für den Editor (max. 50 MB).")
     is_binary = b"\x00" in data[:1024]
@@ -2243,7 +2505,13 @@ async def workspace_stop(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Container manuell stoppen (Dateien/Volume bleiben erhalten)."""
+    """Container manuell stoppen (Dateien/Volume bleiben erhalten).
+
+    Erzeugt SOFORT das Sleep-Backup (wie der Idle-Sweep, nur ohne
+    Wartezeit): gestoppt = Stand liegt auf dem Server = für den
+    Studenten (Dateibaum, read-only) und den LLM-Hinweis sichtbar.
+    Ohne Backup (z. B. Volume über der Cap) bleibt es beim alten
+    Verhalten — der Stopp selbst ist immer erfolgreich."""
     task = await _load_ws_task(task_id, session, user)
     client = _ws_client_or_error(session, task)
     key = _ws_key(task, user)
@@ -2251,6 +2519,16 @@ async def workspace_stop(
         await asyncio.to_thread(client.stop_workspace, key)
     except ComputeAgentError as e:
         raise _agent_http(e)
+    try:
+        data = await asyncio.to_thread(client.volume_backup_tar, key)
+        if data:
+            tar = workspace_backup_tar(key)
+            tar.parent.mkdir(parents=True, exist_ok=True)
+            tar.write_bytes(data)
+    except Exception:
+        logger.warning(
+            "workspace %s: Stopp-Backup fehlgeschlagen — ohne Backup "
+            "weiter (Stand erst nach dem Idle-Sweep sichtbar)", key)
     return {"ok": True}
 
 
@@ -2260,14 +2538,21 @@ async def workspace_start(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Container explizit starten (hebt die manuelle Stop-Sperre)."""
+    """Container explizit starten (hebt die manuelle Stop-Sperre).
+
+    Nach einem Idle-Sleep ist das Volume auf dem Server (Backup) — der
+    Agent legt dann ein frisches Volume an, und das Backup wird wie im
+    Auto-Start-Flow (ensure_workspace) vom Server zurückgespielt."""
     task = await _load_ws_task(task_id, session, user)
     client = _ws_client_or_error(session, task)
     key = _ws_key(task, user)
     try:
-        await asyncio.to_thread(client.start_workspace, key)
+        result = await asyncio.to_thread(client.start_workspace, key)
     except ComputeAgentError as e:
         raise _agent_http(e)
+    if result.get("fresh"):
+        await asyncio.to_thread(
+            workspace_service._restore_backup_if_any, client, key)
     return {"ok": True}
 
 

@@ -16,7 +16,7 @@ import os
 import re
 import threading
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 # Logging konfigurieren
 logging.basicConfig(
@@ -43,6 +43,7 @@ from database.models import (
     Course,
     CourseInvite,
     CourseMaterial,
+    SlideAnnotationShare,
     CourseMedia,
     CourseRole,
     CourseSlidesTheme,
@@ -62,6 +63,7 @@ from database.models import (
     Submission,
 )
 from services.auth_service import get_current_user, hash_password, require_course_access
+from services.grading_service import max_grading_seconds
 from services import analytics, media_service, import_service, preview_proxy, timeutil, notifications
 from services.media_service import sync_media_usages
 from services.mc_service import (
@@ -71,7 +73,9 @@ from services.mc_service import (
     tutor_view as _mc_tutor_view,
 )
 from services import image_spec_service
+from services import slide_index_service
 from services import upload_service
+from services.task_filter import multi_keyword_matches, parse_type_filter
 from services import trash_service
 from services.workspace_service import workspace_service, prune_backup_loop
 from services.slides_service import (
@@ -83,7 +87,7 @@ from services.slides_service import (
 )
 
 from api import blind_grading
-from api import admin, agent_api, analytics as analytics_api, auth, course_members, dm, forum, importer, image_specs, media as media_api, materials as materials_api, mcp_context, mcp_oauth, mcp_server as mcp_server_api, mcp_tokens, notifications as notifications_api, push as push_api, references, review_workspace, script as script_api, script_questions, slides as slides_api, student, tutor, user_settings, versions as versions_api
+from api import admin, agent_api, analytics as analytics_api, auth, course_members, course_transfer, dm, forum, importer, image_specs, media as media_api, materials as materials_api, mcp_context, mcp_oauth, mcp_server as mcp_server_api, mcp_tokens, notifications as notifications_api, push as push_api, references, review_workspace, script as script_api, script_questions, slide_annotations as slide_annotations_api, slides as slides_api, student, tutor, user_settings, versions as versions_api
 
 
 def _calculate_percentile(my_score: float, other_scores: list[float]) -> int:
@@ -419,12 +423,14 @@ app.include_router(image_specs.router)
 app.include_router(tutor.router)
 app.include_router(blind_grading.router)  # /api/blind/… (Blind-Grading-Studie)
 app.include_router(course_members.router)
+app.include_router(course_transfer.router)  # /api/courses/{id}/transfer/… (Export/Import)
 app.include_router(student.router)
 app.include_router(review_workspace.router)  # /api/review/… (Review-Workspace)
 app.include_router(media_api.router)
 app.include_router(materials_api.router)
 app.include_router(references.router)
 app.include_router(slides_api.router)
+app.include_router(slide_annotations_api.router)
 app.include_router(script_api.router)
 app.include_router(forum.router)
 app.include_router(dm.router)  # /api/dm/… (Direktnachrichten + Gruppenchats)
@@ -552,8 +558,9 @@ def _get_user_courses(user: User, session: Session) -> list[dict[str, Any]]:
             courses.append({
                 "id": course.id,
                 "name": course.name,
-                "semester": course.semester,
+                "short_info": course.short_info,
                 "role_in_course": m.role_in_course.value,
+                "teaser_media_id": course.teaser_media_id,
             })
     return courses
 
@@ -569,7 +576,8 @@ def _user_ctx(user: User, role: str) -> dict[str, Any]:
         "username": user.username,
         "name": user.name,
         "role": role,
-        "avatar": f"/avatars/{user.avatar.rsplit('/', 1)[-1]}" if user.avatar else None,
+        "avatar": media_service.avatar_url(user.avatar),
+        "has_avatar": bool(user.avatar),
     }
 
 
@@ -747,7 +755,8 @@ def _course_tab_context(
             "id": course.id,
             "name": course.name,
             "description": course.description,
-            "semester": course.semester,
+            "short_info": course.short_info,
+            "teaser_media_id": course.teaser_media_id,
         },
         "is_tutor": is_tutor,
         "is_prof": is_prof,
@@ -785,6 +794,7 @@ async def index(
     total_completed = 0
     total_points_earned = 0.0
     total_points_possible = 0
+    total_medals = {"bronze": 0, "silver": 0, "gold": 0, "platinum": 0}
     stats_by_course = {}
     student_courses = [
         c for c in courses
@@ -843,6 +853,8 @@ async def index(
             total_completed += completed_count
             total_points_earned += course_earned
             total_points_possible += course_possible
+            for tier in total_medals:
+                total_medals[tier] += medals[tier]
             stats_by_course[course_id] = {
                 "completed": completed_count,
                 "total_tasks": len(point_tasks),
@@ -859,6 +871,18 @@ async def index(
     # Auf dem Dashboard (kein Kurs) zeigen wir die globale Rolle
     display_role = "Admin" if user.role == GlobalUserRole.ADMIN else "User"
 
+    # Kurs-Teaser (Medium aus den Kurs-Einstellungen) für die Kurs-Karten
+    teaser_ids = [c.get("teaser_media_id") for c in courses if c.get("teaser_media_id")]
+    teaser_by_course: dict[int, dict] = {}
+    if teaser_ids:
+        for m in session.exec(select(CourseMedia).where(CourseMedia.id.in_(teaser_ids))).all():
+            if not m.deleted_at:
+                teaser_by_course[m.course_id] = {
+                    "url": media_service.media_url(m),
+                    "mime_type": m.mime_type,
+                    "media_type": m.media_type,
+                }
+
     return templates.TemplateResponse(
         "dashboard.html",
         {
@@ -866,12 +890,14 @@ async def index(
             "page_title": "Dashboard",
             "current_user": _user_ctx(user, display_role),
             "courses": courses,
+            "teaser_by_course": teaser_by_course,
             "selected_course_id": None,
             "is_admin": user.role == GlobalUserRole.ADMIN,
             "total_completed": total_completed,
             "total_points_earned": total_points_earned,
             "total_points_possible": total_points_possible,
             "total_percentage": pct,
+            "total_medals": total_medals,
             "stats_by_course": stats_by_course,
         },
     )
@@ -944,7 +970,7 @@ async def user_profile_page(
             "id": user.id,
             "username": user.username,
             "name": user.name,
-            "avatar": f"/avatars/{user.avatar.rsplit('/', 1)[-1]}" if user.avatar else None,
+            "avatar": media_service.avatar_url(user.avatar),
         },
         "profile_md": user.profile or "",
         "is_own_profile": False,
@@ -1304,6 +1330,39 @@ async def course_page(
     return RedirectResponse(url=f"/courses/{course_id}/forum", status_code=302)
 
 
+@app.get("/api/courses/{course_id}/tasks/list-html")
+async def tasks_list_fragment(
+    course_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Tutor: servergerendertes Aufgabenlisten-Fragment (Liste + Empty-State).
+
+    Dient dem Quiet-Live-Update der Tutor-Aufgabenliste: bei content_updated
+    tauscht die Seite nur diese HTML-Region aus, statt zu reloaden (Suche +
+    Chips bleiben erhalten)."""
+    course = session.get(Course, course_id)
+    if not course:
+        raise HTTPException(404, "Kurs nicht gefunden.")
+    membership = session.exec(
+        select(UserCourse)
+        .where(UserCourse.user_id == user.id)  # type: ignore[arg-type]
+        .where(UserCourse.course_id == course_id)  # type: ignore[arg-type]
+    ).first()
+    if not membership or membership.role_in_course not in (CourseRole.PROF, CourseRole.TUTOR):
+        raise HTTPException(403, "Keine Berechtigung.")
+    tasks = session.exec(
+        select(Task)
+        .where(Task.course_id == course_id)  # type: ignore[arg-type]
+        .order_by(Task.display_order.asc())  # type: ignore[attr-defined]
+    ).all()
+    return templates.TemplateResponse(
+        "course/task_list_fragment_tutor.html",
+        {"request": request, "course": course, "tasks": tasks},
+    )
+
+
 @app.get("/courses/{course_id}/tasks")
 async def tasks_page(
     course_id: int,
@@ -1410,6 +1469,10 @@ def _render_script_page(session, user, request, course_id, open_section_id=None)
     if not is_tutor and not sections:
         raise HTTPException(404, "Kein Skript für diesen Kurs vorhanden.")
 
+    # Kapitel-Liste + Nummer (rollenabhängig, wie script-refmap) und
+    # TOC-Sichtbarkeit direkt einbetten: beides ist rein positionsbasiert
+    # (kein Content-Scan), damit der erste Paint ohne API-Runde und ohne
+    # den (zeitintensiven) script-refmap-Endpoint korrekt ist.
     ctx["sections"] = [
         {
             "id": s.id,
@@ -1417,9 +1480,11 @@ def _render_script_page(session, user, request, course_id, open_section_id=None)
             "is_visible": s.is_visible,
             "display_order": s.display_order,
             "updated_at": timeutil.utc_iso(s.updated_at),
+            "num": i,
         }
-        for s in sections
+        for i, s in enumerate(sections, start=1)
     ]
+    ctx["toc_visible"] = bool(session.get(Course, course_id).toc_visible)
     ctx["page_title"] = f"Skript — {ctx['course']['name']}"
     ctx["code_editor"] = True  # CodeMirror (Markdown-Mode) für die Kapitel-Editoren
     ctx["open_section_id"] = open_section_id
@@ -1513,7 +1578,7 @@ async def script_section_print_page(
             "id": course.id,
             "name": course.name,
             "description": course.description,
-            "semester": course.semester,
+            "short_info": course.short_info,
         },
         "section": {
             "id": section.id,
@@ -1552,7 +1617,7 @@ def _slides_theme_ctx(session: Session, course_id: int) -> dict:
       slides_theme_templates – Template-Defaults (für Design-Modal)
       slides_aspect_ratios  – Seitenverhältnis-Map Key→Wert (für Design-Modal/JS)
       slides_aspect_labels  – Seitenverhältnis-Labels (für Design-Modal)
-      slides_footer_text  – Fußzeilen-Text („Kurs — Semester")
+      slides_footer_text  – Fußzeilen-Text („Kurs — Kurzbeschreibung")
     """
     row = session.get(CourseSlidesTheme, course_id)
     theme = resolve_theme(row.theme if row else None)
@@ -1572,6 +1637,7 @@ def _slides_theme_ctx(session: Session, course_id: int) -> dict:
         f"--slides-text: {colors['text']}; "
         f"--slides-font-scale: {theme['font_scale']}; "
         f"--slides-padding-scale: {theme['padding_scale']}; "
+        f"--slides-footer-scale: {theme['footer_scale']}; "
         f"--slides-aspect: {theme['aspect_value']:.4f}; "
         f"--slides-logo-scale: {theme['logo_scale']}"
     )
@@ -1584,7 +1650,10 @@ def _slides_theme_ctx(session: Session, course_id: int) -> dict:
         "slides_theme_templates": THEME_TEMPLATES,
         "slides_aspect_ratios": ASPECT_RATIOS,
         "slides_aspect_labels": ASPECT_LABELS,
-        "slides_footer_text": f"{course.name} — {course.semester}" if course else "",
+        "slides_footer_text": (
+            f"{course.name} — {course.short_info}" if course and course.short_info
+            else course.name if course else ""
+        ),
         "slides_has_logo": logo_url is not None,
     }
 
@@ -1610,12 +1679,15 @@ async def slides_page(
     ).all()
     if not is_tutor:
         decks = [d for d in decks if d.is_visible]
+    shared_ids = {r.deck_id for r in session.exec(select(SlideAnnotationShare).where(SlideAnnotationShare.shared == True)).all()}  # noqa: E712
 
     ctx["decks"] = [
         {
             "id": d.id,
             "title": d.title,
             "is_visible": d.is_visible,
+            # Zugriffsstufe: hidden | visible | notes (sichtbar mit Notizen)
+            "access": "hidden" if not d.is_visible else ("notes" if d.id in shared_ids else "visible"),
             "slide_count": slide_count(d.content),
             # ISO-UTC (…Z): Template gibt es per [data-ts] aus, JS rechnet
             # client-seitig in lokale Zeit um. (Datetime hier wäre für das
@@ -1657,6 +1729,7 @@ async def slides_deck_page(
         "title": deck.title,
         "material_type": deck.material_type.value,
         "is_visible": deck.is_visible,
+        "access": "hidden" if not deck.is_visible else ("notes" if slide_index_service.is_shared(session, deck.id) else "visible"),
     }
     ctx["material_kind"] = MaterialType.SLIDES.value
     ctx["material_label"] = "Folien"
@@ -1707,7 +1780,7 @@ async def slides_present_page(
             "id": course.id,
             "name": course.name,
             "description": course.description,
-            "semester": course.semester,
+            "short_info": course.short_info,
         },
         "deck": {
             "id": deck.id,
@@ -1757,11 +1830,11 @@ async def applet_new_page(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Applet-Studio: neues Applet generieren (nur PROF/Admin)."""
+    """Media-Studio: neues Medium (Applet/Bild) generieren (nur PROF/Admin)."""
     membership, ctx = _course_tab_context(session, user, request, course_id, active_tab="media")
     if not (ctx["is_prof"] or ctx["is_admin"]):
         raise HTTPException(403, "Nur PROFs und Administratoren dürfen Medien verwalten.")
-    ctx["page_title"] = f"Applet erstellen — {ctx['course']['name']}"
+    ctx["page_title"] = f"Medium erstellen — {ctx['course']['name']}"
     ctx["media"] = None
     ctx["code_editor"] = True
     return templates.TemplateResponse("course/applet_studio.html", ctx)
@@ -1775,14 +1848,14 @@ async def applet_edit_page(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Applet-Studio: Applet bearbeiten (nur PROF/Admin)."""
+    """Media-Studio: Medium bearbeiten (nur PROF/Admin)."""
     membership, ctx = _course_tab_context(session, user, request, course_id, active_tab="media")
     if not (ctx["is_prof"] or ctx["is_admin"]):
         raise HTTPException(403, "Nur PROFs und Administratoren dürfen Medien verwalten.")
     media = session.get(CourseMedia, media_id)
-    if not media or media.course_id != course_id or media.media_type != "applet":
-        raise HTTPException(404, "Applet nicht gefunden.")
-    ctx["page_title"] = f"Applet bearbeiten — {ctx['course']['name']}"
+    if not media or media.course_id != course_id or media.media_type not in ("applet", "image"):
+        raise HTTPException(404, "Medium nicht gefunden.")
+    ctx["page_title"] = f"Medium bearbeiten — {ctx['course']['name']}"
     ctx["media"] = media
     ctx["code_editor"] = True
     return templates.TemplateResponse("course/applet_studio.html", ctx)
@@ -1791,13 +1864,78 @@ async def applet_edit_page(
 _APPLET_HEIGHT_SCRIPT = (
     "\n<script>\n"
     "(function () {\n"
-    "  function report() {\n"
-    '    try { parent.postMessage({ source: "aicampus-applet", height: document.body.scrollHeight }, "*"); } catch (e) {}\n'
+    "  var fontsDone = false;\n"
+    "  // NATÜRLICHE Inhaltshöhe messen (viewport-unabhängig): body{height:100%}\n"
+    "  // -Applets würden sonst scrollHeight = eigene Iframe-Box melden (die\n"
+    "  // flex:1-Region schluckt den Rest) → das Parent setzt die Box, das\n"
+    "  // Applet echoed sie zurück (kleiner) → Feedback-Loop mit sichtbarer\n"
+    "  // Refit-Stufe pro Runde. height:auto ist atomar (kein Paint dazwischen)\n"
+    "  // und ändert das Ergebnis bei content-drivenen Applets (height:auto)\n"
+    "  // nicht.\n"
+    "  function contentH() {\n"
+    "    var b = document.body, prev = b.style.height, h;\n"
+    "    b.style.height = \"auto\";\n"
+    "    h = b.scrollHeight;\n"
+    "    b.style.height = prev;\n"
+    "    return h;\n"
     "  }\n"
-    '  window.addEventListener("load", report);\n'
+    "  function report() {\n"
+    "    // Bis zum Release STUMM: die frühen (Fallback-Font-)Höhen würden im\n"
+    "    // Parent Refits triggern, die der finale Font-Swap-Reflow wieder\n"
+    "    // korrigiert (sichtbare Skala-Stufen = \"oszillierendes Auto-Scale\").\n"
+    '    if (!fontsDone) return;\n'
+    "    // fillsBox: ist das Applet FLEXIBEL (body{height:100%})? Dann ist\n"
+    "    // die normale scrollHeight durch die Viewport-Bodenhöhe aufgeweitet\n"
+    "    // (> contentH) → das Parent darf die Box bis zu einer expliziten\n"
+    "    // {.height} (Max-Höhe) voll befüllen. Content-getriebene Applets\n"
+    "    // haben scrollHeight == contentH → bleiben auf ihrer Inhaltshöhe.\n"
+    "    var ch = contentH(), fillsBox = document.body.scrollHeight > ch;\n"
+    '    try { parent.postMessage({ source: "aicampus-applet", height: ch, fillsBox: fillsBox, fontsReady: true }, "*"); } catch (e) {}\n'
+    "  }\n"
+    "  // Release erst, wenn (a) die eigenen Webfonts geladen UND (b) die\n"
+    "  // Höhe 500 ms stabil sind (nach Load). Beides: stabil KANN auch nur\n"
+    "  // bedeuten, dass die Fonts (im Konflikt mit dem Host-Seiten-Load)\n"
+    "  // noch laufen — und fonts-ready KANN vor dem letzten Reflow liegen\n"
+    "  // (Glyph-Swap ist ein separater Layout-Pass). Cap: 4 s nach Load\n"
+    "  // (verhängene Font-Loads dürfen das Applet nicht stumm lassen; das\n"
+    "  // Parent hat eigene Caps).\n"
+    "  function startStabilize() {\n"
+    "    var fontsOk = (!document.fonts || document.fonts.status !== \"loading\"),\n"
+    "        last = -1, stable = 0;\n"
+    "    function check() {\n"
+    "      if (fontsOk && stable >= 5) { clearInterval(iv); fontsDone = true; report(); }\n"
+    "    }\n"
+    "    if (!fontsOk && document.fonts.ready) {\n"
+    "      document.fonts.ready.then(function () {\n"
+    "        // Zähler zurücksetzen: die 500 ms Stabilität gelten erst NACH\n"
+    "        // dem Font-Ende (davor ist \"stabil\" nur = Fallback-Font).\n"
+    "        fontsOk = true; stable = 0; last = -1; check();\n"
+    "      });\n"
+    "    }\n"
+    "    var iv = setInterval(function () {\n"
+    "      var h = contentH();\n"
+    "      stable = (h === last) ? stable + 1 : 0;\n"
+    "      last = h;\n"
+    "      check();\n"
+    "    }, 100);\n"
+    "    setTimeout(function () { clearInterval(iv); fontsDone = true; report(); }, 4000);\n"
+    "  }\n"
+    "  // Start: beim Load-Event — ODER sofort, wenn das Dokument bereits\n"
+    "  // fertig ist, als dieses Script läuft. Chromium verzögert die\n"
+    "  // Script-Ausführung in HIDDEN Iframes (Print: Deck ist bis doPrint\n"
+    "  // verdeckt) → das Script kann NACH dem Load-Event laufen; der reine\n"
+    "  // Load-Listener würde nie feuern und das Applet stumm bleiben.\n"
+    "  if (document.readyState === \"loading\") {\n"
+    "    window.addEventListener(\"load\", startStabilize);\n"
+    "  } else { startStabilize(); }\n"
     '  window.addEventListener("resize", report);\n'
     "  if (window.ResizeObserver) { new ResizeObserver(report).observe(document.body); }\n"
     "  report();\n"
+    "  // Bestätigung neu senden: Das Parent (Slide-Show) hört erst nach kurzem\n"
+    "  // Deck-Mount zu; das einmalige fontsDone-Signal könnte es verpassen.\n"
+    "  // Gleiche Höhen lösen im Parent kein Refit aus (Änderungs-Check).\n"
+    "  var _iv = setInterval(report, 250);\n"
+    "  setTimeout(function () { clearInterval(_iv); }, 5000);\n"
     "  // PDF-Capture (Kapitel-PDF-Export, script_print.html): Das Parent bittet\n"
     '  // per postMessage { source: "aicampus-capture-request", id } um einen\n'
     "  // Screenshot des AKTUELLEN Applet-Zustands (Canvas-Applets: toDataURL,\n"
@@ -2004,7 +2142,7 @@ async def members_page(
             "user_id": uc.user_id,
             "username": uc.user.username if uc.user else "unknown",
             "name": uc.user.name if uc.user else "unknown",
-            "avatar": f"/avatars/{uc.user.avatar.rsplit('/', 1)[-1]}" if uc.user and uc.user.avatar else None,
+            "avatar": media_service.avatar_url(uc.user.avatar) if uc.user else None,
             "role_in_course": uc.role_in_course.value,
             "annotation": uc.annotation,
         }
@@ -2121,6 +2259,17 @@ async def join_page(
     if not course:
         raise HTTPException(404, "Kurs nicht gefunden.")
 
+    # Kurs-Teaser (Medium aus den Kurs-Einstellungen) für die Einladungsseite
+    teaser = None
+    if course.teaser_media_id:
+        teaser_media = session.get(CourseMedia, course.teaser_media_id)
+        if teaser_media and not teaser_media.deleted_at:
+            teaser = {
+                "url": media_service.media_url(teaser_media),
+                "mime_type": teaser_media.mime_type,
+                "media_type": teaser_media.media_type,
+            }
+
     user = None
     try:
         user = await get_current_user(request, session)
@@ -2157,7 +2306,8 @@ async def join_page(
                     "id": course.id,
                     "name": course.name,
                     "description": course.description,
-                    "semester": course.semester,
+                    "short_info": course.short_info,
+                    "teaser": teaser,
                 },
                 "already_member": True,
             },
@@ -2187,7 +2337,7 @@ async def join_page(
                 "id": course.id,
                 "name": course.name,
                 "description": course.description,
-                "semester": course.semester,
+                "short_info": course.short_info,
             },
             "already_member": False,
         },
@@ -2293,7 +2443,7 @@ async def new_task_page(
             "course": {
                 "id": course.id,
                 "name": course.name,
-                "semester": course.semester,
+                "short_info": course.short_info,
                 "description": course.description,
             },
             "task": None,
@@ -2430,7 +2580,7 @@ async def task_page(
                     "giver_name": fb.giver.name if fb.giver else "LLM",
                     "giver_id": fb.giver.id if fb.giver else None,
                     "giver_username": fb.giver.username if fb.giver else None,
-                    "giver_avatar": f"/avatars/{fb.giver.avatar.rsplit('/', 1)[-1]}" if fb.giver and fb.giver.avatar else None,
+                    "giver_avatar": media_service.avatar_url(fb.giver.avatar) if fb.giver else None,
                     "created_at": fb.created_at,
                 })
             my_submissions.append({
@@ -2516,7 +2666,7 @@ async def task_page(
             "course": {
                 "id": course.id,
                 "name": course.name,
-                "semester": course.semester,
+                "short_info": course.short_info,
                 "description": course.description,
             },
             "task": {
@@ -2583,6 +2733,10 @@ async def task_page(
             "preview_base_domain": PREVIEW_BASE_DOMAIN or None,
 
             "LLM_TIMEOUT": LLM_TIMEOUT,
+            # Maximaler Grading-Rahmen (LLM_TIMEOUT + ggf. Workspace-Testlauf):
+            # Frontend-Polling gibt erst danach auf — gleiche Zeitbasis wie
+            # der serverseitige Grading-Timeout (keine 120s-vs-300s-Lücke).
+            "grading_poll_timeout": max_grading_seconds(task),
             "prev_task": {"id": prev_task.id, "title": prev_task.title} if prev_task else None,
             "next_task": {"id": next_task.id, "title": next_task.title} if next_task else None,
         },
@@ -2670,7 +2824,7 @@ async def live_dashboard_page(
             "id": course.id,
             "name": course.name,
             "description": course.description,
-            "semester": course.semester,
+            "short_info": course.short_info,
         },
         "can_view": can_view,
     }
@@ -2730,7 +2884,7 @@ async def live_mc_dashboard_page(
             "id": course.id,
             "name": course.name,
             "description": course.description,
-            "semester": course.semester,
+            "short_info": course.short_info,
         },
         "mc_tasks": [
             {"id": t.id, "title": t.title, "max_points": t.max_points}
@@ -2779,22 +2933,41 @@ async def submission_review_page(
         session, user, request, course_id, active_tab="overview"
     )
 
-    # Previous and next visible tasks (like student view)
-    prev_task_obj = session.exec(
-        select(Task)
-        .where(Task.course_id == course_id)
-        .where(Task.display_order < task.display_order)  # type: ignore[operator]
-        .where(Task.is_visible == True)
-        .order_by(Task.display_order.desc())  # type: ignore[attr-defined]
-    ).first()
+    # Previous and next visible tasks (like student view) — bei übergebenem
+    # Aufgabenfilter (aus der Übersicht) nur innerhalb der gefilterten
+    # Aufgaben navigieren; gleiche Semantik wie in der Punktetabelle.
+    filter_text = request.query_params.get("filter_text", "").strip()
+    type_filter = request.query_params.get("type_filter", "").strip()
 
-    next_task_obj = session.exec(
+    nav_tasks = session.exec(
         select(Task)
         .where(Task.course_id == course_id)
-        .where(Task.display_order > task.display_order)  # type: ignore[operator]
         .where(Task.is_visible == True)
         .order_by(Task.display_order.asc())  # type: ignore[attr-defined]
-    ).first()
+    ).all()
+    if filter_text:
+        nav_tasks = [t for t in nav_tasks if multi_keyword_matches(t.title, filter_text)]
+    type_values = parse_type_filter(type_filter)
+    if type_values:
+        nav_tasks = [t for t in nav_tasks if t.task_type.value in type_values]
+
+    prev_task_obj = None
+    next_task_obj = None
+    for i, t in enumerate(nav_tasks):
+        if t.id == task.id:
+            prev_task_obj = nav_tasks[i - 1] if i > 0 else None
+            next_task_obj = nav_tasks[i + 1] if i + 1 < len(nav_tasks) else None
+            break
+
+    # Aus der Übersicht übernommener Filter-/Sortier-State: wird von der
+    # Review-Seite für die Studenten-Liste genutzt und bei allen
+    # Navigations-Links unverändert mitgegeben.
+    review_params = {
+        k: request.query_params[k]
+        for k in ("filter_text", "type_filter", "annotation_filter", "sort", "sort_dir")
+        if request.query_params.get(k)
+    }
+    review_qs = ("?" + urlencode(review_params)) if review_params else ""
 
     # Calculate student's latest points for this task (like student view)
     student_subs = session.exec(
@@ -2865,7 +3038,7 @@ async def submission_review_page(
             "course": {
                 "id": course.id,
                 "name": course.name,
-                "semester": course.semester,
+                "short_info": course.short_info,
                 "description": course.description,
             },
             "tabs": tab_ctx["tabs"],
@@ -2875,6 +3048,7 @@ async def submission_review_page(
             "hints_enabled": task.hints_enabled,
             "prev_task": {"id": prev_task_obj.id, "title": prev_task_obj.title} if prev_task_obj else None,
             "next_task": {"id": next_task_obj.id, "title": next_task_obj.title} if next_task_obj else None,
+            "review_qs": review_qs,
         },
     )
 
@@ -2972,7 +3146,7 @@ async def admin_page(
             "id": c.id,
             "name": c.name,
             "description": c.description,
-            "semester": c.semester,
+            "short_info": c.short_info,
             "role_in_course": membership_roles.get(c.id, "NONE"),
             "is_member": c.id in member_course_ids,
             "deleted": c.deleted_at is not None,

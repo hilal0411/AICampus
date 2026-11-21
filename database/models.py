@@ -95,6 +95,20 @@ class User(UserBase, table=True):
     feedback_given: List["Feedback"] = Relationship(back_populates="giver")
 
 
+class AvatarHistoryEntry(SQLModel, table=True):
+    """Version eines Profilbilds (Verlauf) — erlaubt, Änderungen rückgängig zu machen.
+
+    Datei liegt wie das aktuelle Profilbild unter avatars/<uuid>.<ext>.
+    """
+
+    __tablename__ = "avatar_history"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    file_path: str = Field(max_length=255)  # relativer Pfad: avatars/<uuid>.<ext>
+    created_at: datetime = Field(default_factory=datetime.now)
+
+
 class UserCreate(UserBase):
     plain_password: str = Field(min_length=6, max_length=128)
 
@@ -116,7 +130,7 @@ class UserInDB(UserBase):
 class CourseBase(SQLModel):
     name: str = Field(max_length=200)
     description: str = Field(default="", max_length=2000)
-    semester: str = Field(max_length=50)  # z.B. "WS 2025/26"
+    short_info: str = Field(default="", max_length=50)  # optional, z.B. "WS 2025/26" oder Modulnummer
     toc_visible: bool = Field(default=True)  # Inhaltsverzeichnis für Studenten sichtbar
 
 
@@ -133,7 +147,8 @@ class Course(CourseBase, table=True):
     created_by: int = Field(foreign_key="users.id")
     created_at: datetime = Field(default_factory=datetime.now)
     deleted_at: Optional[datetime] = Field(default=None)  # Soft Delete (null = aktiv)
-    
+    teaser_media_id: Optional[int] = Field(default=None)  # Teaser-Medium aus den Kurs-Medien (Dashboard/Join)
+
     # Relationships
     course_members: List["UserCourse"] = Relationship(back_populates="course")
     tasks: List["Task"] = Relationship(back_populates="course")
@@ -270,6 +285,35 @@ class TaskDraft(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=datetime.now)
 
     __table_args__ = (UniqueConstraint("task_id", "user_id", name="uq_draft_task_user"),)
+
+
+class Challenge(SQLModel, table=True):
+    """Benannter, gespeicherter Aufgaben-Filter je Kurs (z.B. „Coding-Hero"
+    = Suche „Übungsaufgabe" + Typ workspace). Studenten sehen in „Dein
+    Punktestand" je Challenge eigene Punkte/Ø/Perzentil über die
+    matchenden Tasks (Semantik: task_filter.py — multi_keyword_matches +
+    parse_type_filter). Neue Tabelle wird beim App-Start per create_all
+    angelegt."""
+    __tablename__ = "challenges"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    course_id: int = Field(foreign_key="courses.id", index=True)
+    name: str = Field(max_length=100)
+    filter_text: str = Field(default="")
+    type_filter: str = Field(default="", max_length=100)
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=datetime.now)
+
+    __table_args__ = (UniqueConstraint("course_id", "name", name="uq_challenge_course_name"),)
+
+
+class ChallengeRead(SQLModel):
+    id: int
+    name: str
+    filter_text: str
+    type_filter: str
+    created_at: datetime
+    updated_at: datetime
 
 
 class TaskCreate(SQLModel):
@@ -848,6 +892,10 @@ class GlobalSettings(SQLModel, table=True):
     llm_api_url_public: Optional[str] = None
     llm_api_key_public: Optional[str] = None
     llm_model_public: Optional[str] = None
+    # Image-Endpoint (Bilder erstellen/editieren, z. B. Qwen-Image via vLLM-Omni).
+    llm_image_api_url: Optional[str] = None
+    llm_image_api_key: Optional[str] = None
+    llm_image_model: Optional[str] = None
     use_ldap: bool = Field(default=False)
     ldap_server: Optional[str] = None
     ldap_base_dn: Optional[str] = None
@@ -871,6 +919,9 @@ class GlobalSettingsUpdate(SQLModel):
     llm_api_url_public: Optional[str] = None
     llm_api_key_public: Optional[str] = None
     llm_model_public: Optional[str] = None
+    llm_image_api_url: Optional[str] = None
+    llm_image_api_key: Optional[str] = None
+    llm_image_model: Optional[str] = None
     use_ldap: Optional[bool] = None
     ldap_server: Optional[str] = None
     ldap_base_dn: Optional[str] = None
@@ -893,6 +944,9 @@ class GlobalSettingsRead(SQLModel, from_attributes=True):
     llm_api_url_public: Optional[str]
     llm_api_key_public: Optional[str]
     llm_model_public: Optional[str]
+    llm_image_api_url: Optional[str]
+    llm_image_api_key: Optional[str]
+    llm_image_model: Optional[str]
     use_ldap: bool
     ldap_server: Optional[str]
     ldap_base_dn: Optional[str]
@@ -1211,6 +1265,38 @@ class DmMessageRead(SQLModel):
     is_self: bool = False
 
 
+class MessageReactionBase(SQLModel):
+    kind: str = Field(max_length=10)  # "forum" (forum_messages.id) | "dm" (dm_messages.id)
+    message_id: int = Field(index=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    emoji: str = Field(max_length=16)
+    created_at: datetime = Field(default_factory=datetime.now)
+
+
+class MessageReaction(MessageReactionBase, table=True):
+    """Emoji-Reaktion auf eine Forum- oder DM-Nachricht (Messenger-Stil).
+
+    Polymorph über ``kind`` — keine FK, da zwei verschiedene
+    Nachrichten-Tabellen (forum_messages / dm_messages). Maximal eine
+    Reaktion pro User+Emoji: erneut reagieren entfernt sie (Toggle).
+    Neue Tabelle wird beim App-Start per create_all angelegt.
+    """
+
+    __tablename__ = "message_reactions"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+
+    user: Optional["User"] = Relationship()
+
+    __table_args__ = (UniqueConstraint("kind", "message_id", "user_id", "emoji"),)
+
+
+class MessageReactionToggle(SQLModel):
+    """Body für das Toggle-Endpoint: welches Emoji."""
+
+    emoji: str = Field(min_length=1, max_length=16)
+
+
 # ═══════════════════════════════════════════════════════════════════
 # SKRIPT-FRAGEN (Studenten-Fragen zum Skript, inkl. LLM- +
 # Human-Antworten; für Tutoren/Profs zur Skript-Verbesserung)
@@ -1229,6 +1315,9 @@ class ScriptQuestionBase(SQLModel):
     quote_ctx: Optional[str] = Field(default=None, max_length=2000)
     # Startoffset der Quote innerhalb von quote_ctx (normalisierter String)
     quote_off: int = Field(default=0)
+    # Anonyme Frage: Name/Rolle/Avatar werden allen außer dem/der
+    # Fragesteller:in selbst ausgeblendet (student_id bleibt gespeichert)
+    is_anonymous: bool = Field(default=False)
     # "open" | "addressed" (von Tutoren/Profs umschaltbar)
     status: str = Field(default="open", max_length=20)
     created_at: datetime = Field(default_factory=datetime.now)
@@ -1445,6 +1534,34 @@ class PageView(SQLModel, table=True):
     created_at: datetime = Field(default_factory=datetime.now, index=True)
 
 
+class HandwritingConversion(SQLModel, table=True):
+    """Nutzungs-Protokoll der Handschrift-→-LaTeX-Konvertierung (Foto / Zeichnen).
+
+    Eine Zeile pro Aufruf von POST /api/student/latex-from-image. Dient der
+    Auswertung, wie häufig und wann Studierende ihre Lösungen handschriftlich
+    erarbeiten (Begleitforschung, Wirksamkeitsanalyse).
+
+    Bewusst gespeichert werden NUR Metadaten — weder das Bild noch der
+    erkannte LaTeX-Text. submission_id wird beim nächsten Einreichen derselben
+    Aufgabe gesetzt (s. api/student.submit_solution) und verknüpft so die
+    Konvertierungen mit der Einreichung, in die sie eingeflossen sind.
+    Neue Tabelle wird beim App-Start per create_all angelegt.
+    """
+
+    __tablename__ = "handwriting_conversions"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    course_id: Optional[int] = Field(default=None, foreign_key="courses.id", index=True)
+    task_id: Optional[int] = Field(default=None, foreign_key="tasks.id", index=True)
+    submission_id: Optional[int] = Field(default=None, foreign_key="submissions.id", index=True)
+    source: str = Field(default="unknown", max_length=10)  # "photo" | "draw" | "unknown"
+    success: bool = True
+    latency_ms: int = 0
+    image_kb: int = 0  # Größe des übertragenen Bildes (nur Kennzahl, Bild wird NICHT gespeichert)
+    created_at: datetime = Field(default_factory=datetime.now, index=True)
+
+
 # ═══════════════════════════════════════════════════════════════════
 # MCP TOKENS (MCP-Anbindung: ein Token pro User + Kurs-Allowlist)
 # ═══════════════════════════════════════════════════════════════════
@@ -1633,6 +1750,54 @@ class McpClientContext(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=datetime.now, index=True)
 
 # ═══════════════════════════════════════════════════════════════════
+# SLIDE-NOTIZEN (Stift/Whiteboard, live geteilt — docs/LLM-plans/slide-annotations-live-share.md)
+# ═══════════════════════════════════════════════════════════════════
+# Bewusst OHNE FK auf course_materials: Zeilen dürfen Deck-Löschungen
+# überleben (Soft Delete) und blockieren keine Hard-Deletes.
+
+class SlideIndex(SQLModel, table=True):
+    """Folien-Index pro Deck: stabile slide_uid + Inhalts-Hash je Blatt-Folie
+    (Reihenfolge = Reveal-Zählung). Notizen hängen an der slide_uid; der
+    Abgleich passiert lazy in slide_index_service.get_slide_uids()."""
+
+    __tablename__ = "slide_indexes"
+
+    deck_id: int = Field(primary_key=True)
+    uids: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    hashes: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    # [{uid, hash, at}] — Folien, die verschwunden sind, deren Notizen aber
+    # noch existieren (Revive bei Edit-Undo/Restore, ≤ 30 Tage)
+    orphans: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+
+
+class SlideAnnotation(SQLModel, table=True):
+    """Event-Log einer Folie: Modus 0 = Folien-Stift, 1 = Whiteboard
+    (je Fragment-Index f). events = Liste der Chalkboard-Events."""
+
+    __tablename__ = "slide_annotations"
+    __table_args__ = (UniqueConstraint("deck_id", "mode", "slide_uid", "f", name="uq_slide_annotation"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    deck_id: int = Field(index=True)
+    mode: int = Field(default=0)
+    slide_uid: str = Field(max_length=40, index=True)
+    f: int = Field(default=-1)
+    events: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    rev: int = Field(default=0)
+    updated_at: datetime = Field(default_factory=datetime.now)
+
+
+class SlideAnnotationShare(SQLModel, table=True):
+    """Freigabe der Notizen eines Decks an Studierende."""
+
+    __tablename__ = "slide_annotation_shares"
+
+    deck_id: int = Field(primary_key=True)
+    shared: bool = Field(default=False)
+    updated_at: datetime = Field(default_factory=datetime.now)
+    updated_by: Optional[int] = Field(default=None)
+
+# ════════════════════════════════════════════════════════════════
 # BLIND-GRADING-STUDIE (Projektgruppe: Varianz Tutor:innen vs. LLMs)
 # ═══════════════════════════════════════════════════════════════════
 #

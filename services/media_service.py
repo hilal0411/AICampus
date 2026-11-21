@@ -18,10 +18,11 @@ from pathlib import Path
 from typing import Any, BinaryIO, Optional, TypedDict
 
 from fastapi import HTTPException
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
-from config import AVATAR_DIR, MEDIA_DIR
+from config import AVATAR_DIR, DEFAULT_AVATAR_URL, MEDIA_DIR
 from database.models import (
+    AvatarHistoryEntry,
     CourseMaterial,
     CourseMedia,
     MaterialType,
@@ -31,7 +32,8 @@ from database.models import (
 )
 
 # ─── Upload-Limits & Whitelist ────────────────────────────────────
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB (Applets: HTML/SVG)
+MAX_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MB (Raster-Bilder, z.B. animierte WebP-Teaser)
 MAX_APPLET_BYTES = 200 * 1024  # 200 KB (LLM-generiertes HTML, inkl. inline JS/CSS)
 MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB (Profilbilder)
 ALLOWED_MEDIA: dict[str, str] = {
@@ -91,8 +93,8 @@ def save_upload(course_id: int, filename: str, data: bytes) -> tuple[str, str, i
         raise HTTPException(400, f"Dateityp nicht erlaubt. Erlaubt: {allowed}")
     if not data:
         raise HTTPException(400, "Datei ist leer.")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, f"Datei zu groß (max. {MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, f"Datei zu groß (max. {MAX_IMAGE_BYTES // (1024 * 1024)} MB).")
 
     course_dir = media_dir_for_course(course_id)
     stored_name = f"{uuid.uuid4().hex}{ext}"
@@ -116,8 +118,8 @@ def replace_file(rel_path: str, filename: str, data: bytes) -> tuple[str, str, i
         raise HTTPException(400, f"Dateityp nicht erlaubt. Erlaubt: {allowed}")
     if not data:
         raise HTTPException(400, "Datei ist leer.")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, f"Datei zu groß (max. {MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, f"Datei zu groß (max. {MAX_IMAGE_BYTES // (1024 * 1024)} MB).")
 
     p = (MEDIA_DIR / rel_path).resolve()
     if not p.is_relative_to(MEDIA_DIR.resolve()) or not p.is_file():
@@ -388,8 +390,60 @@ def svg_to_png(data: bytes, output_width: int = 1200) -> bytes:
 # Eigenes Verzeichnis (AVATAR_DIR), da Avatare keinem Kurs zugeordnet sind
 # und nicht in die Kurs-Medien-Bibliothek (CourseMedia) gehören.
 
+def avatar_url(avatar_rel: Optional[str]) -> str:
+    """URL des Profilbilds; ohne eigenes Bild die Standard-Variante.
+
+    `avatar_rel` ist der DB-Wert (relativer Pfad `avatars/<uuid>.<ext>`).
+    """
+    return f"/avatars/{avatar_rel.rsplit('/', 1)[-1]}" if avatar_rel else DEFAULT_AVATAR_URL
+
+
+def _shrink_avatar(data: bytes, ext: str) -> tuple[bytes, str] | None:
+    """Skaliert ein zu großes Profilbild herunter, bis es ins Limit passt.
+
+    Behält das Format bei (GIF → erstes Frame als PNG). Returns (bytes, ext)
+    oder None, wenn nicht unterzubringen (≤256 px Kante und noch zu groß).
+    """
+    try:
+        from io import BytesIO
+        from PIL import Image
+    except ImportError:
+        return None
+
+    try:
+        im = Image.open(BytesIO(data))
+        im.load()
+    except Exception:
+        return None
+
+    if ext == ".gif":
+        im, fmt, quality, ext = im.convert("RGB"), "PNG", None, ".png"
+    elif ext == ".png":
+        fmt, quality = "PNG", None
+    elif ext in (".jpg", ".jpeg"):
+        im, fmt, quality = im.convert("RGB"), "JPEG", 85
+    elif ext == ".webp":
+        fmt, quality = "WEBP", 85
+    else:
+        return None
+
+    while True:
+        out = BytesIO()
+        save_kwargs = {"quality": quality} if quality else {"optimize": True}
+        im.save(out, fmt, **save_kwargs)
+        if out.tell() <= MAX_AVATAR_BYTES:
+            return out.getvalue(), ext
+        w, h = im.size
+        if min(w, h) <= 256:
+            return None
+        im = im.resize((max(1, round(w * 0.75)), max(1, round(h * 0.75))), Image.LANCZOS)
+
+
 def save_avatar(filename: str, data: bytes) -> tuple[str, str]:
     """Validiert + speichert ein Profilbild-Upload.
+
+    Zu große Bilder werden automatisch herunterskaliert; erst wenn das nicht
+    reicht, wird mit 413 geantwortet.
 
     Returns: (relativer file_path, mime_type)
     Raises:  400/413 bei ungültigem Upload.
@@ -401,7 +455,10 @@ def save_avatar(filename: str, data: bytes) -> tuple[str, str]:
     if not data:
         raise HTTPException(400, "Datei ist leer.")
     if len(data) > MAX_AVATAR_BYTES:
-        raise HTTPException(413, f"Profilbild zu groß (max. {MAX_AVATAR_BYTES // (1024 * 1024)} MB).")
+        shrunk = _shrink_avatar(data, ext)
+        if shrunk is None:
+            raise HTTPException(413, f"Profilbild zu groß (max. {MAX_AVATAR_BYTES // (1024 * 1024)} MB).")
+        data, ext = shrunk
 
     AVATAR_DIR.mkdir(parents=True, exist_ok=True)
     stored_name = f"{uuid.uuid4().hex}{ext}"
@@ -430,6 +487,50 @@ def delete_avatar_file(rel_path: str) -> None:
             p.unlink()
     except OSError:
         pass  # Datei fehlt schon oder FS-Problem — DB-Eintrag wird trotzdem gelöscht
+
+
+# ─── Avatar-Verlauf (Versions-History, Undo) ─────────────────────
+
+# Anzahl der behaltenen Versionen je User — ältere werden beim Einspeichern
+# neuer Versionen (Datei + Zeile) entfernt.
+AVATAR_HISTORY_LIMIT = 20
+
+
+def record_avatar_version(session: Session, user_id: int, file_path: str) -> None:
+    """Sichert ein Profilbild als History-Eintrag (vor Ersetzen/Entfernen).
+
+    Die Datei bleibt auf der Platte — sie gehört jetzt zum Verlauf.
+    Dedupe: dasselbe Bild wird nicht doppelt versioniert (sonst würde ein
+    Löschen des einen Eintrags die Datei des anderen mitnehmen).
+    Aufruf vor `session.commit()` — die Zeile wird mit dem folgenden
+    Commit fest. Pruned nach `AVATAR_HISTORY_LIMIT` (best effort).
+    """
+    exists = session.exec(
+        select(AvatarHistoryEntry).where(
+            AvatarHistoryEntry.user_id == user_id,
+            AvatarHistoryEntry.file_path == file_path,
+        )
+    ).first()
+    if exists:
+        return
+    session.add(AvatarHistoryEntry(user_id=user_id, file_path=file_path))
+    session.flush()
+    count = session.exec(
+        select(func.count()).where(AvatarHistoryEntry.user_id == user_id)
+    ).one()
+    excess = count - AVATAR_HISTORY_LIMIT
+    if excess > 0:
+        oldest = session.exec(
+            select(AvatarHistoryEntry)
+            .where(AvatarHistoryEntry.user_id == user_id)
+            .order_by(AvatarHistoryEntry.id)
+            .limit(excess)
+        ).all()
+        for entry in oldest:
+            rel = entry.file_path
+            session.delete(entry)
+            session.flush()
+            delete_avatar_file(rel)
 
 
 def resolve_media_path(course_id: int, filename: str) -> Path | None:
@@ -528,6 +629,39 @@ def referencing_entities(session: Session, course_id: int, filename: str) -> lis
         if s.content and filename in s.content:
             out.append(("script_section", int(s.id)))
     return out
+
+
+def reference_map_by_entity(session: Session, course_id: int) -> dict[str, dict[str, list[int]]]:
+    """Welcher Inhalt referenziert welche Medium-Datei (Entity-IDs pro Filename).
+
+    Returns: {filename: {"task": [ids], "slide_deck": [ids],
+    "script_section": [ids], ...}} — für den AICampus-Export:
+    „Nur verwendete auswählen" relativ zu den ausgewählten Inhalten.
+    """
+    pattern = _reference_pattern(course_id)
+    out: dict[str, dict[str, set[int]]] = {}
+
+    def add(fname: str, kind: str, entity_id: int) -> None:
+        out.setdefault(fname, {}).setdefault(kind, set()).add(entity_id)
+
+    for t in session.exec(select(Task).where(Task.course_id == course_id)).all():
+        if t.description:
+            for fname in pattern.findall(t.description):
+                add(fname, "task", t.id)
+    for mat in session.exec(
+        select(CourseMaterial).where(CourseMaterial.course_id == course_id)
+    ).all():
+        if mat.content:
+            kind = "slide_deck" if mat.material_type == MaterialType.SLIDES else "script_material"
+            for fname in pattern.findall(mat.content):
+                add(fname, kind, mat.id)
+    for s in session.exec(
+        select(ScriptSection).where(ScriptSection.course_id == course_id)
+    ).all():
+        if s.content:
+            for fname in pattern.findall(s.content):
+                add(fname, "script_section", s.id)
+    return {fname: {k: sorted(v) for k, v in kinds.items()} for fname, kinds in out.items()}
 
 
 def sync_media_usages(session: Session, course_id: int) -> None:

@@ -17,40 +17,46 @@
     </a>
   </div>
 
+  <!-- Challenges (benannte Aufgaben-Filter; Klick = Filter in Suche/Typ übernehmen) —
+       nur sichtbar, wenn der Kurs Challenges hat -->
+  <div id="challenges-card" class="card mb-6 hidden">
+    <div class="border border-gray-200 bg-gray-50/60 rounded-xl p-3">
+      <div class="flex items-center justify-between mb-3 px-1">
+        <h3 class="font-semibold text-gray-800 text-sm">🏆 Challenges <span class="text-xs font-normal text-gray-400">— Klick übernimmt den Filter</span></h3>
+      </div>
+      <div id="challenges-list" class="space-y-1.5"></div>
+    </div>
+  </div>
+
   <!-- Filters -->
   <div class="card mb-6">
-    <div class="flex items-center gap-4 flex-wrap">
-        <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1" title="Studenten nach ihrer Gruppe (wie in der Mitgliederübersicht hinterlegt) filtern. Mehrere Begriffe (leerzeichen-getrennt) werden mit UND verknüpft; ein Begriff matcht vom Wortanfang (z.B. 'ÜG' → 'ÜG1' und 'ÜG-1'; '1' matcht aber nicht 'Jahrgang 2001').">Gruppe</label>
-            <input type="text" id="annotation-filter" placeholder="z.B. ÜG-1"
-                    class="border border-gray-300 rounded-lg px-3 py-2 text-sm w-[240px] focus:ring-2 focus:ring-blue-500">
-        </div>
-      <div class="flex-1 min-w-[200px]">
-        <label class="block text-sm font-medium text-gray-700 mb-1"
-               title="Aufgaben nach Titel filtern. Mehrere Begriffe (leerzeichen-getrennt) werden mit UND verknüpft; ein Begriff matcht vom Wortanfang (z.B. 'Blatt rek' → 'Blatt 4: Rekursion'; '1' matcht aber nicht 'Teil 12').">Suche</label>
-        <input type="text" id="filter-input" placeholder="z.B. Blatt rek..."
-               class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500">
-      </div>
-      <div>
-        <label class="block text-sm font-medium text-gray-700 mb-1">Aufgabentyp</label>
-        <select id="type-filter" class="border border-gray-300 rounded-lg px-3 py-2 text-sm">
-          <option value="">Alle</option>
-          <option value="text">Textaufgaben</option>
-          <option value="mc">Multiple-Choice-Aufgaben</option>
-          <option value="upload">Upload-Aufgaben</option>
-          <option value="workspace">Workspace-Aufgaben</option>
-          <option value="extern">Externe Aufgaben</option>
-        </select>
-      </div>
-      <div class="flex items-end">
-        <button id="clear-filter-btn" class="text-gray-500 hover:text-gray-700 text-sm px-3 py-2" style="margin-top:20px">
+    <div class="flex items-stretch gap-2">
+      <input type="text" id="annotation-filter" placeholder="Gruppe"
+             title="Studenten nach ihrer Gruppe (wie in der Mitgliederübersicht hinterlegt) filtern. Mehrere Begriffe (leerzeichen-getrennt) werden mit UND verknüpft; ein Begriff matcht, wenn er irgendwo im Gruppennamen vorkommt (z.B. 'ÜG' → 'ÜG1' und 'ÜG-1'; '1' → 'Jahrgang 2001')."
+             class="w-[180px] shrink-0 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500">
+      <input type="text" id="filter-input" placeholder="Suche"
+             title="Aufgaben nach Titel filtern. Mehrere Begriffe (leerzeichen-getrennt) werden mit UND verknüpft; ein Begriff matcht, wenn er irgendwo im Titel vorkommt (z.B. 'Blatt rek' → 'Blatt 4: Rekursion'; '1' → 'Teil 12')."
+             class="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500">
+      <button id="filter-toggle-btn" type="button" aria-expanded="false" aria-controls="filter-panel"
+              title="Filter ein-/ausblenden"
+              class="shrink-0 flex items-center px-2.5 rounded-lg border border-gray-300 text-gray-400 hover:text-gray-600 hover:bg-gray-50 transition">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-5 h-5">
+          <rect x="3" y="5" width="18" height="2.5" rx="1.25"/>
+          <rect x="6" y="10.75" width="12" height="2.5" rx="1.25"/>
+          <rect x="9" y="16.5" width="6" height="2.5" rx="1.25"/>
+        </svg>
+      </button>
+    </div>
+    <div id="filter-panel" class="hidden mt-3">
+      <div id="filter-chips" class="space-y-2"></div>
+      <div class="flex justify-end mt-2">
+        <button id="clear-filter-btn" type="button" class="text-gray-400 hover:text-gray-600 text-xs px-1 py-0.5">
           ✕ Filter löschen
         </button>
       </div>
     </div>
   </div>
 
-  <p class="text-sm text-gray-500 mb-2">Klicke auf eine Punktezahl, um die Einreichung zu bewerten. · Spaltenüberschrift anklicken = sortieren (erneuter Klick = auf-/absteigend umschalten).</p>
 
   <!-- Loading State -->
   <div id="loading-state" class="hidden text-center py-12">
@@ -63,7 +69,7 @@
   <!-- Overview Table -->
   <div id="table-container" class="table-container overflow-x-auto rounded-lg border border-gray-200">
     <table class="min-w-[100%] border-collapse" id="overview-table">
-      <thead id="table-header">
+      <thead id="table-header" class="relative z-20 bg-gray-100" style="will-change: transform">
         <!-- Wird dynamisch per JS gefüllt -->
       </thead>
       <tbody id="table-body">
@@ -74,7 +80,7 @@
 
   <!-- Keine Treffer (nur bei aktivem Filter, per JS eingeblendet) -->
   <div id="filter-no-tasks" class="hidden text-center py-4">
-    <p class="text-gray-500 text-sm">🔍 Keine Aufgaben gefunden — Suchbegriff oder Aufgabentyp anpassen.</p>
+    <p class="text-gray-500 text-sm">🔍 Keine Aufgaben gefunden — Suchbegriff oder Typ anpassen.</p>
   </div>
   <div id="filter-no-results" class="hidden text-center py-6">
     <div class="text-4xl mb-3">🔍</div>
@@ -138,9 +144,45 @@
 {% endblock %}
 
 {% block extra_scripts %}
+<script src="{{ asset('js/task-filter.js') }}"></script>
 <script>
   // Volldaten für die clientseitige Filterung (wird in loadOverview gesetzt)
   let overviewData = null;
+
+  // Ø-Zeilen: 'mean' (Mittelwert) oder 'median' — Klick auf die Label-Zelle
+  // (linke Spalte) schaltet um. Der Median zählt nur Einreichungen.
+  let avgMode = 'mean';
+
+  function median(arr) {
+    if (!arr.length) return null;
+    const s = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  }
+
+  function mean(arr) {
+    return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+  }
+
+  // ─── Sticky Kopfzeile ───────────────────────────────────────
+  // CSS-sticky geht hier nicht: overflow-x:auto am Container macht ihn zur
+  // Scrollfläche, dann klebt der Kopf nicht am Viewport. Stattdessen wird
+  // der Kopf per translateY unter die Tab-Leiste verschoben, solange die
+  // Tabelle hochgescrollt ist (begrenzt auf die Tabellenhöhe).
+  const tableHead = document.getElementById('table-header');
+  function stickyHeader() {
+    const table = document.getElementById('overview-table');
+    const bar = document.getElementById('course-tab-bar');
+    const barBottom = bar ? bar.getBoundingClientRect().bottom : 0;
+    const shift = Math.min(
+      Math.max(0, barBottom - table.getBoundingClientRect().top),
+      table.offsetHeight - tableHead.offsetHeight
+    );
+    tableHead.style.transform = shift > 0 ? 'translateY(' + shift + 'px)' : '';
+  }
+  window.addEventListener('scroll', stickyHeader, { passive: true });
+  window.addEventListener('resize', stickyHeader);
+  new ResizeObserver(stickyHeader).observe(document.getElementById('overview-table'));
 
   // ─── Load Overview Data ─────────────────────────────────────
   // Immer Volldaten (alle Studenten x alle Aufgaben); die Filter laufen
@@ -204,7 +246,8 @@
     // Body
     const maxTotal = data.tasks.reduce((sum, t) => sum + t.max_points, 0);
 
-    let bodyHtml = '';
+    // Ø-Zeilen ganz oben (Werte werden in updateAvgRows gefüllt)
+    let bodyHtml = buildAvgRows(data);
     data.students.forEach(student => {
       bodyHtml += '<tr class="hover:bg-gray-50 transition" data-student-id="' + student.id + '" data-annotation="' + escapeHtml(student.annotation || '') + '">';
       bodyHtml += '<td class="py-2 px-4 font-medium text-gray-900 border-b sticky left-0 bg-white z-10 min-w-[180px]">' + student.name + '</td>';
@@ -235,8 +278,13 @@
             : task.title + ': keine Einreichung';
         const reviewUrl = '/courses/' + courseId + '/tasks/' + task.id + '/students/' + student.id + '/review';
 
-        bodyHtml += '<td data-task-idx="' + i + '" class="py-2 px-3 text-center border-b ' + bgClass + pendingClass + ' font-mono text-sm cursor-pointer hover:opacity-80 hover:ring-2 hover:ring-blue-400 hover:rounded transition" title="' + titleText + '" onclick="window.location.href=\'' + reviewUrl + '\'">' +
+        // Echter Link (nicht onclick): Strg/Cmd+Klick öffnet im neuen Tab,
+        // wie bei allen anderen Links. Der aktuelle Filter-/Sortier-State
+        // wird beim Klick per Delegierung (unten) als Query-Params ergänzt.
+        bodyHtml += '<td data-task-idx="' + i + '" class="py-2 px-3 text-center border-b ' + bgClass + pendingClass + ' font-mono text-sm transition" title="' + titleText + '">' +
+          '<a href="' + reviewUrl + '" data-review-link class="block cursor-pointer text-inherit no-underline focus:outline-none hover:opacity-70">' +
           displayVal + overrideBadge +
+          '</a>' +
         '</td>';
       });
 
@@ -249,6 +297,184 @@
     });
 
     tbody.innerHTML = bodyHtml;
+  }
+
+  // ─── Kennzahl-Zeilen (Ø/Md Punkte, Anteil, Zeit + Teilnahme) ──
+  // Vier Zeilen am Anfang der Tabelle: pro Aufgabe Ø/Md erzielte Punkte,
+  // Ø/Md erreichter Anteil, Ø/Md Bearbeitungszeit sowie die Teilnahmequote.
+  // Ø/Md-Zeilen zählen nur Einreichungen; Klick auf die Label-Zelle schaltet
+  // Mittelwert/Median um. Die Werte werden in updateAvgRows berechnet und bei
+  // Filter-/Spaltenänderung aktualisiert. Die Zeilen haben kein
+  // data-student-id (bleiben beim Sortieren fix oben) und ihre Task-Zellen
+  // tragen data-task-idx, damit sie mit den Spalten ausgeblendet werden.
+  function buildAvgRows(data) {
+    const rowClass = 'bg-amber-50 font-semibold';
+    const labelBase = 'py-2 px-4 text-sm text-gray-700 border-b sticky left-0 bg-amber-50 z-10 min-w-[180px]';
+    const labelCell = labelBase + ' cursor-pointer select-none hover:bg-amber-100';
+    const labelTitle = 'Klicken: Mittelwert / Median umschalten';
+    const emptyCell = 'py-2 px-4 border-b';
+    const taskCell = 'py-2 px-3 text-center border-b font-mono text-sm text-gray-700';
+    const sumCellCls = 'py-2 px-4 text-center font-mono text-sm border-b bg-blue-100';
+
+    const taskCols = () => {
+      let h = '';
+      data.tasks.forEach((task, i) => {
+        h += '<td data-task-idx="' + i + '" class="' + taskCell + '"></td>';
+      });
+      return h;
+    };
+
+    let html = '';
+    // Zeile 1: Ø Punkte (Summe-Spalte = Ø Gesamtpunkte, nur Einreichungen)
+    html += '<tr class="' + rowClass + '" data-avg-row="points">';
+    html += '<td data-avg-label="points" title="' + labelTitle + '" class="' + labelCell + '">Ø Punkte</td>';
+    html += '<td class="' + emptyCell + '"></td><td class="' + emptyCell + '"></td>';
+    html += taskCols();
+    html += '<td data-avg-sum class="' + sumCellCls + '"></td>';
+    html += '<td class="' + sumCellCls + ' text-gray-400">—</td></tr>';
+    // Zeile 2: Ø Anteil (Anteil-Spalte = Ø Gesamtanteil, nur Einreichungen)
+    html += '<tr class="' + rowClass + '" data-avg-row="pct">';
+    html += '<td data-avg-label="pct" title="' + labelTitle + '" class="' + labelCell + '">Ø Anteil</td>';
+    html += '<td class="' + emptyCell + '"></td><td class="' + emptyCell + '"></td>';
+    html += taskCols();
+    html += '<td class="' + sumCellCls + ' text-gray-400">—</td>';
+    html += '<td data-avg-pct class="' + sumCellCls + '"></td></tr>';
+    // Zeile 3: Ø Bearbeitungszeit (Summe-Spalte = Ø Gesamtzeit, nur Einreichungen)
+    html += '<tr class="' + rowClass + '" data-avg-row="time">';
+    html += '<td data-avg-label="time" title="' + labelTitle + '" class="' + labelCell + '">Ø Zeit</td>';
+    html += '<td class="' + emptyCell + '"></td><td class="' + emptyCell + '"></td>';
+    html += taskCols();
+    html += '<td data-avg-time-sum class="' + sumCellCls + '"></td>';
+    html += '<td class="' + sumCellCls + ' text-gray-400">—</td></tr>';
+    // Zeile 4: Anzahl Socratic-Hints (Summe über alle Studenten, kein Ø/Md)
+    html += '<tr class="' + rowClass + '" data-avg-row="hints">';
+    html += '<td class="' + labelBase + '" title="Anzahl der Socratic-Hint-Requests (Summe über alle sichtbaren Studierenden)">Anzahl Hinweise</td>';
+    html += '<td class="' + emptyCell + '"></td><td class="' + emptyCell + '"></td>';
+    html += taskCols();
+    html += '<td data-avg-hints-sum class="' + sumCellCls + '"></td>';
+    html += '<td class="' + sumCellCls + ' text-gray-400">—</td></tr>';
+    // Zeile 5: Teilnahmequote (% der sichtbaren Studenten mit Einreichung).
+    // Gesamtquote steht in der Anteil-Spalte (rechtste), da es ein %-Wert ist.
+    html += '<tr class="' + rowClass + '" data-avg-row="part">';
+    html += '<td class="' + labelBase + '" title="Anteil der sichtbaren Studierenden mit mindestens einer Einreichung">Teilnahme</td>';
+    html += '<td class="' + emptyCell + '"></td><td class="' + emptyCell + '"></td>';
+    html += taskCols();
+    html += '<td class="' + sumCellCls + ' text-gray-400">—</td>';
+    html += '<td data-avg-part-sum class="' + sumCellCls + '"></td></tr>';
+    return html;
+  }
+
+  // Kompakte Zeit-Anzeige: 45s · 12m 34s · 1h 24m
+  function formatDuration(sec) {
+    sec = Math.max(0, Math.round(sec));
+    if (sec < 60) return sec + 's';
+    if (sec < 3600) return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+    return Math.floor(sec / 3600) + 'h ' + Math.floor((sec % 3600) / 60) + 'm';
+  }
+
+  // Ø/Md-Werte über die aktuell sichtbaren Studierenden (Filter-Status wird
+  // geerbt: ausblendende Filter betreffen die Zeilen mit). avgMode = 'mean'
+  // oder 'median'; beide Modi zählen in den Ø/Md-Zeilen nur Einreichungen.
+  // Die Teilnahme-Zeile ist davon unabhängig (immer % mit Einreichung).
+  function updateAvgRows() {
+    if (!overviewData) return;
+    const visibleTasks = currentVisibleTasks();
+    const sids = Array.from(document.querySelectorAll('#table-body tr[data-student-id]:not(.hidden)'))
+      .map(r => r.dataset.studentId);
+    const count = sids.length;
+    const isMedian = avgMode === 'median';
+    const agg = arr => (isMedian ? median : mean)(arr);
+
+    const pointsRow = document.querySelector('#table-body tr[data-avg-row="points"]');
+    const pctRow = document.querySelector('#table-body tr[data-avg-row="pct"]');
+    const timeRow = document.querySelector('#table-body tr[data-avg-row="time"]');
+    const partRow = document.querySelector('#table-body tr[data-avg-row="part"]');
+    const hintsRow = document.querySelector('#table-body tr[data-avg-row="hints"]');
+    if (!pointsRow || !pctRow || !timeRow || !partRow || !hintsRow) return;
+
+    const getPts = (sid, taskId) => (overviewData.scores[sid] || {})[taskId] || 0;
+    const getSub = (sid, taskId) => !!overviewData.has_submitted?.[sid]?.[taskId];
+    const getTime = (sid, taskId) => (overviewData.solve_time?.[sid] || {})[taskId] || 0;
+    const getHint = (sid, taskId) => (overviewData.hint_counts?.[sid] || {})[taskId] || 0;
+    const fmtPts = v => v === null ? '—' : v.toFixed(1);
+    const fmtPct = v => v === null ? '—' : v.toFixed(1) + '%';
+    const fmtTime = v => v === null ? '—' : formatDuration(v);
+    const fmtCnt = v => v === null ? '—' : (Number.isInteger(v) ? String(v) : v.toFixed(1));
+    const taskCell = (row, i, text) => {
+      const c = row.querySelector('td[data-task-idx="' + i + '"]');
+      if (c) c.textContent = text;
+    };
+
+    // Pro Aufgabe: Punkte, Anteil, Zeit (Ø/Md nur über Einreichungen),
+    // Hinweise (Summe über alle Studenten) und Teilnahme (%)
+    visibleTasks.forEach(i => {
+      const task = overviewData.tasks[i];
+      const submitted = sids.filter(sid => getSub(sid, task.id));
+
+      taskCell(pointsRow, i, fmtPts(agg(submitted.map(sid => getPts(sid, task.id)))));
+      taskCell(pctRow, i, task.max_points > 0
+        ? fmtPct(agg(submitted.map(sid => (getPts(sid, task.id) / task.max_points) * 100)))
+        : '—');
+      taskCell(timeRow, i, fmtTime(agg(submitted.map(sid => getTime(sid, task.id)))));
+      taskCell(hintsRow, i, count > 0 ? fmtCnt(sids.reduce((a, sid) => a + getHint(sid, task.id), 0)) : '—');
+      taskCell(partRow, i, count > 0 ? fmtPct(submitted.length / count * 100) : '—');
+    });
+
+    // Gesamt pro Student über die sichtbaren Aufgaben (für Summen-/Anteil)
+    const totals = sids.map(sid => {
+      let t = 0, any = false;
+      visibleTasks.forEach(i => {
+        const task = overviewData.tasks[i];
+        t += getPts(sid, task.id);
+        if (getSub(sid, task.id)) any = true;
+      });
+      return { total: t, any };
+    });
+    const withSub = totals.filter(x => x.any);
+    const maxTotal = [...visibleTasks].reduce((sum, i) => sum + overviewData.tasks[i].max_points, 0);
+
+    // Summe-Spalte (Gesamtpunkte) + Anteil-Spalte (Gesamtanteil), nur Einreichungen
+    const sumCell = pointsRow.querySelector('[data-avg-sum]');
+    if (sumCell) sumCell.textContent = fmtPts(agg(withSub.map(x => x.total)));
+    const pctCell = pctRow.querySelector('[data-avg-pct]');
+    if (pctCell) pctCell.textContent = maxTotal > 0
+      ? fmtPct(agg(withSub.map(x => (x.total / maxTotal) * 100))) : '—';
+
+    // Summe-Spalte (Zeit): Gesamtzeit pro Student, nur Studenten mit mind. 1 Einreichung
+    const timeTotals = [];
+    sids.forEach(sid => {
+      let t = 0, any = false;
+      visibleTasks.forEach(i => {
+        const task = overviewData.tasks[i];
+        if (getSub(sid, task.id)) { t += getTime(sid, task.id); any = true; }
+      });
+      if (any) timeTotals.push(t);
+    });
+    const timeSumCell = timeRow.querySelector('[data-avg-time-sum]');
+    if (timeSumCell) timeSumCell.textContent = fmtTime(agg(timeTotals));
+
+    // Teilnahme-Spalte Summe: % Studenten mit mind. 1 Einreichung (sichtbare Aufgaben)
+    const partSumCell = partRow.querySelector('[data-avg-part-sum]');
+    if (partSumCell) partSumCell.textContent = count > 0 ? fmtPct(withSub.length / count * 100) : '—';
+
+    // Summe-Spalte (Hinweise): Gesamtzahl der Hints über die sichtbaren Aufgaben
+    let hintSum = 0;
+    sids.forEach(sid => {
+      visibleTasks.forEach(i => { hintSum += getHint(sid, overviewData.tasks[i].id); });
+    });
+    const hintsSumCell = hintsRow.querySelector('[data-avg-hints-sum]');
+    if (hintsSumCell) hintsSumCell.textContent = count > 0 ? fmtCnt(hintSum) : '—';
+  }
+
+  // Ø/Md umschalten (Klick auf die linke Label-Zelle) + Werte + Label neu
+  function toggleAvgMode() {
+    avgMode = avgMode === 'mean' ? 'median' : 'mean';
+    const names = { points: 'Punkte', pct: 'Anteil', time: 'Zeit' };
+    const prefix = avgMode === 'mean' ? 'Ø ' : 'Md ';
+    document.querySelectorAll('#table-body td[data-avg-label]').forEach(td => {
+      td.textContent = prefix + names[td.dataset.avgLabel];
+    });
+    updateAvgRows();
   }
 
   // ─── Render Summary Stats ───────────────────────────────────
@@ -285,26 +511,101 @@
   }
 
   // ─── Filter (client-seitig: nur Zeilen/Spalten ausblenden, kein Request) ───
-  // Gleiche Semantik wie serverseitig (services/task_filter.py):
-  // alle leerzeichen-getrennten Begriffe müssen als Wort-Präfix vorkommen (UND).
-  function titleMatches(title, terms) {
-    const words = String(title).toLowerCase().split(/\s+/).filter(Boolean);
-    return terms.every(term => words.some(word => word.startsWith(term)));
+  // (Match-Logik: task-filter.js, dieselbe Semantik wie serverseitig)
+
+  // Facetten-Chips: Typ (Multi-Select, innerhalb OR).
+  const chipApi = initFilterChips(document.getElementById('filter-chips'), [
+    { id: 'type', label: 'Typ', multi: true, values: [
+      { value: 'text', label: 'Text' },
+      { value: 'mc', label: 'MC' },
+      { value: 'upload', label: 'Upload' },
+      { value: 'workspace', label: 'Workspace' },
+      { value: 'extern', label: 'Extern' },
+    ]},
+  ], applyOverviewFilter);
+
+  // ─── Challenges (benannte Aufgaben-Filter; Klick = Filter übernehmen) ────
+  const CHALLENGE_TYPE_LABELS = { text: 'Text', mc: 'MC', upload: 'Upload', workspace: 'Workspace', extern: 'Extern' };
+  const challengesListEl = document.getElementById('challenges-list');
+  let challengesData = [];
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  function annotationMatches(annotation, filterText) {
-    const terms = filterText.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!terms.length || !annotation) return false;
-    const words = annotation.toLowerCase().split(/\s+/).filter(Boolean);
-    return terms.every(term => words.some(word => word.startsWith(term)));
+  function challengeFilterSummary(ch) {
+    const parts = [];
+    parts.push(ch.filter_text ? 'Suche „' + ch.filter_text + '“' : 'alle Titel');
+    parts.push(ch.type_filter
+      ? 'Typ: ' + ch.type_filter.split(',').filter(Boolean).map(t => CHALLENGE_TYPE_LABELS[t] || t).join(', ')
+      : 'alle Typen');
+    return parts.join(' · ');
+  }
+
+  async function loadChallenges() {
+    try {
+      const res = await fetch('/api/courses/' + courseId + '/challenges', { credentials: 'same-origin' });
+      const data = await res.json();
+      if (!res.ok) return; // nicht kritisch für diese Seite → still
+      challengesData = data.challenges;
+      // Ohne Challenges bleibt die Box komplett unsichtbar.
+      document.getElementById('challenges-card').classList.toggle('hidden', challengesData.length === 0);
+      challengesListEl.innerHTML = '';
+      for (const ch of challengesData) challengesListEl.appendChild(challengeRow(ch));
+      markActiveChallenge();
+    } catch { /* nicht kritisch für diese Seite → still */ }
+  }
+
+  function challengeRow(ch) {
+    const div = document.createElement('div');
+    div.dataset.chId = ch.id;
+    div.className = 'flex items-center gap-3 px-3 py-2 rounded-lg cursor-pointer border border-gray-200 bg-white hover:border-indigo-300 transition';
+    const count = ch.matched_count || 0;
+    div.innerHTML =
+      '<span class="flex-1 min-w-0 truncate text-sm font-medium text-gray-800">' + escapeHtml(ch.name) + '</span>' +
+      '<span class="hidden md:inline text-xs text-gray-400 truncate max-w-[35%]">' + escapeHtml(challengeFilterSummary(ch)) + '</span>' +
+      '<span class="shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full ' +
+        (count ? 'bg-gray-100 text-gray-600' : 'bg-orange-100 text-orange-700') + '">' +
+        count + (count === 1 ? ' Aufgabe' : ' Aufgaben') + '</span>';
+    div.title = 'Klick: Filter anwenden (Suche + Typ) — erneut klicken hebt ihn auf';
+    div.addEventListener('click', () => applyChallenge(ch));
+    return div;
+  }
+
+  function isChallengeActive(ch) {
+    const filterValue = document.getElementById('filter-input').value.trim();
+    const curTypes = chipApi.get().type.slice().sort().join(',');
+    const chTypes = (ch.type_filter || '').split(',').filter(Boolean).sort().join(',');
+    return (ch.filter_text || '') === filterValue && chTypes === curTypes;
+  }
+
+  function applyChallenge(ch) {
+    if (isChallengeActive(ch)) {
+      document.getElementById('filter-input').value = '';
+      chipApi.clear();
+      return;
+    }
+    document.getElementById('filter-input').value = ch.filter_text || '';
+    chipApi.set('type', ch.type_filter ? ch.type_filter.split(',').filter(Boolean) : []);
+  }
+
+  function markActiveChallenge() {
+    for (const ch of challengesData) {
+      const el = challengesListEl.querySelector('[data-ch-id="' + ch.id + '"]');
+      if (!el) continue;
+      const active = isChallengeActive(ch);
+      el.classList.toggle('bg-indigo-50', active);
+      el.classList.toggle('border-indigo-300', active);
+    }
   }
 
   // Sichtbare Aufgabenspalten (Titelsuche + Typ) — Filter und Sortierung
   // nutzen dieselbe Definition (Summen-Sortierung = Summe der sichtbaren Spalten).
-  function visibleTaskIdx(terms, typeFilter) {
+  function visibleTaskIdx(filterText, typeValues) {
     const s = new Set();
     overviewData.tasks.forEach((task, i) => {
-      if (titleMatches(task.title, terms) && (!typeFilter || task.task_type === typeFilter)) s.add(i);
+      if (multiKeywordMatches(task.title, filterText)
+          && (typeValues.length === 0 || typeValues.includes(task.task_type))) s.add(i);
     });
     return s;
   }
@@ -312,13 +613,13 @@
   function applyOverviewFilter() {
     if (!overviewData) return;
 
-    const terms = document.getElementById('filter-input').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const typeFilter = document.getElementById('type-filter').value;
+    const filterText = document.getElementById('filter-input').value.trim();
+    const typeValues = chipApi.get().type;
     const annotationFilter = document.getElementById('annotation-filter').value.trim();
-    const filterActive = terms.length > 0 || typeFilter !== '' || annotationFilter !== '';
+    const filterActive = multiKeywordTerms(filterText).length > 0 || typeValues.length > 0 || annotationFilter !== '';
 
     // 1. Aufgabenspalten (Titelsuche + Typ)
-    const visibleTasks = visibleTaskIdx(terms, typeFilter);
+    const visibleTasks = visibleTaskIdx(filterText, typeValues);
     document.querySelectorAll('#overview-table [data-task-idx]').forEach(el => {
       el.classList.toggle('hidden', !visibleTasks.has(parseInt(el.dataset.taskIdx, 10)));
     });
@@ -328,7 +629,7 @@
     // 2. Studentenzeilen (Annotation) + Summen-/Anteilsspalten + Statistik
     let count = 0, sumTotals = 0, maxPts = 0, minPts = Infinity, passed = 0;
     document.querySelectorAll('#table-body tr[data-student-id]').forEach(row => {
-      const show = annotationFilter === '' || annotationMatches(row.dataset.annotation || '', annotationFilter);
+      const show = annotationFilter === '' || multiKeywordMatches(row.dataset.annotation || '', annotationFilter);
       row.classList.toggle('hidden', !show);
       if (!show) return;
 
@@ -357,10 +658,13 @@
     renderStats(count, sumTotals, maxPts, minPts === Infinity ? 0 : minPts, passed, filterActive);
     document.getElementById('filter-no-tasks').classList.toggle('hidden', !(filterActive && visibleTasks.size === 0));
     document.getElementById('filter-no-results').classList.toggle('hidden', !(filterActive && count === 0));
+    updateAvgRows();
 
     // 3. Bei aktiver Sortierung nach Filteränderung neu sortieren
     //    (Summen haben sich ggf. geändert) — nur Zeilen umsortieren.
     if (sortState) applySort();
+
+    markActiveChallenge();
   }
 
   // ─── Filter Events ──────────────────────────────────────────
@@ -379,8 +683,6 @@
     }
   });
 
-  document.getElementById('type-filter').addEventListener('change', applyOverviewFilter);
-
   document.getElementById('annotation-filter').addEventListener('input', () => {
     clearTimeout(annotationTimeout);
     annotationTimeout = setTimeout(applyOverviewFilter, 300);
@@ -395,10 +697,10 @@
 
   document.getElementById('clear-filter-btn').addEventListener('click', () => {
     document.getElementById('filter-input').value = '';
-    document.getElementById('type-filter').value = '';
     document.getElementById('annotation-filter').value = '';
-    applyOverviewFilter();
+    chipApi.clear(); // löst applyOverviewFilter aus
   });
+  initFilterToggle(document.getElementById('filter-toggle-btn'), document.getElementById('filter-panel'));
 
   // ─── Sortierung (Klick auf Spaltenüberschrift) ───────────────
   // sortState: null = noch nie sortiert, sonst { key, dir }.
@@ -411,8 +713,7 @@
   }
 
   function currentVisibleTasks() {
-    const terms = document.getElementById('filter-input').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return visibleTaskIdx(terms, document.getElementById('type-filter').value);
+    return visibleTaskIdx(document.getElementById('filter-input').value.trim(), chipApi.get().type);
   }
 
   function sortValue(student, key, visible) {
@@ -470,12 +771,36 @@
     if (th) toggleSort(th.dataset.sort);
   });
 
+  // Ø/Md umschalten: Klick auf die linke Label-Zelle der Ø-Zeilen
+  document.getElementById('table-body').addEventListener('click', (e) => {
+    const td = e.target.closest('td[data-avg-label]');
+    if (td) toggleAvgMode();
+  });
+
+  // Review-Links: aktuelle Filter + Sortierung als Query-Parameter
+  // mitschicken — die Review-Seite übernimmt sie für Studenten-Liste
+  // (Filter/Sortierung) und Aufgaben-Navigation (Aufgabenfilter).
+  document.getElementById('table-body').addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-review-link]');
+    if (!a) return;
+    const p = new URLSearchParams();
+    const ft = document.getElementById('filter-input').value.trim();
+    const tf = chipApi.get().type.join(',');
+    const af = document.getElementById('annotation-filter').value.trim();
+    if (ft) p.set('filter_text', ft);
+    if (tf) p.set('type_filter', tf);
+    if (af) p.set('annotation_filter', af);
+    if (sortState) { p.set('sort', sortState.key); p.set('sort_dir', sortState.dir); }
+    const qs = p.toString();
+    a.href = a.pathname + (qs ? '?' + qs : '');
+  });
+
   // Live-Dashboard-Link: aktuelle Filter als Query-Parameter mitschicken,
   // damit der Link (z. B. für die Slides) die Auswahl enthält.
   document.getElementById('live-dashboard-link').addEventListener('click', (e) => {
     const p = new URLSearchParams();
     const ft = document.getElementById('filter-input').value.trim();
-    const tf = document.getElementById('type-filter').value;
+    const tf = chipApi.get().type.join(',');
     const af = document.getElementById('annotation-filter').value.trim();
     if (ft) p.set('filter_text', ft);
     if (tf) p.set('type_filter', tf);
@@ -487,7 +812,7 @@
   // ─── Excel Export ───────────────────────────────────────────
   document.getElementById('export-excel-btn').addEventListener('click', async () => {
     const filterText = document.getElementById('filter-input').value;
-    const typeFilter = document.getElementById('type-filter').value;
+    const typeFilter = chipApi.get().type.join(',');
     const annotationFilter = document.getElementById('annotation-filter').value;
 
     try {
@@ -554,7 +879,7 @@
   // Generate report button
   document.getElementById('generate-report-btn').addEventListener('click', async () => {
     const filterText = document.getElementById('filter-input').value;
-    const typeFilter = document.getElementById('type-filter').value;
+    const typeFilter = chipApi.get().type.join(',');
     const annotationFilter = document.getElementById('annotation-filter').value;
 
     // Show modal with loading state
@@ -659,5 +984,6 @@
 
   // ─── Initial Load ───────────────────────────────────────────
   loadOverview();
+  loadChallenges();
 </script>
 {% endblock %}

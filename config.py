@@ -27,6 +27,9 @@ MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 AVATAR_DIR = BASE_DIR / "data" / "avatars"
 AVATAR_DIR.mkdir(parents=True, exist_ok=True)
 
+# Standard-Profilbild für Users ohne eigenes hochgeladenes Bild
+DEFAULT_AVATAR_URL = "/static/default-avatar.png"
+
 # Workspace-Aufgaben: Dateibäume der Aufgaben (public + privat in .private/)
 # data/workspaces/{task_id}/<pfad> bzw. data/workspaces/{task_id}/.private/<pfad>
 WORKSPACE_DIR = BASE_DIR / "data" / "workspaces"
@@ -105,6 +108,13 @@ LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", "120"))
 LLM_API_URL_PUBLIC = os.getenv("LLM_API_URL_PUBLIC", "")
 LLM_API_KEY_PUBLIC = os.getenv("LLM_API_KEY_PUBLIC", "")
 LLM_MODEL_PUBLIC = os.getenv("LLM_MODEL_PUBLIC", "")
+
+# Image-Endpoint (Bilder erstellen/editieren, z. B. Qwen-Image via vLLM-Omni).
+# OpenAI-kompatibler /v1 mit /v1/images/generations + /v1/images/edits.
+# Default zeigt auf den venusberg-Image-Tunnel (8002).
+LLM_IMAGE_API_URL = os.getenv("LLM_IMAGE_API_URL", "http://localhost:8002/v1")
+LLM_IMAGE_API_KEY = os.getenv("LLM_IMAGE_API_KEY", "sk-default")
+LLM_IMAGE_MODEL = os.getenv("LLM_IMAGE_MODEL", "qwen-image-turbo")
 
 # ─── LDAP (optional) ───────────────────────────────────────────
 LDAP_ENABLED = os.getenv("LDAP_ENABLED", "false").lower() in ("true", "1", "yes")
@@ -190,3 +200,9 @@ IMPORT_TIMEOUT_ANALYSIS = int(os.getenv("IMPORT_TIMEOUT_ANALYSIS", "180"))
 IMPORT_TIMEOUT_MEDIA = int(os.getenv("IMPORT_TIMEOUT_MEDIA", "120"))
 IMPORT_TIMEOUT_PLAN = int(os.getenv("IMPORT_TIMEOUT_PLAN", "900"))
 IMPORT_TIMEOUT_CONVERT = int(os.getenv("IMPORT_TIMEOUT_CONVERT", "600"))
+
+# ─── AICampus Transfer (Kurs-Materialien Export/Import, PROF/Admin) ──
+# Staging-Verzeichnis für Import-Zips: data/aicampus_transfer/course_{id}/{token}/
+# (upload.zip + extracted/). Größenlimits: IMPORT_MAX_* oben.
+TRANSFER_DIR = BASE_DIR / "data" / "aicampus_transfer"
+TRANSFER_DIR.mkdir(parents=True, exist_ok=True)

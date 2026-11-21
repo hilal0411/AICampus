@@ -5,7 +5,7 @@
 
    Volleigenständige Seite (ohne Kurs-Tab-Leiste). Kontext von
    main.slides_present_page:
-     course {id, name, description, semester},
+     course {id, name, description, short_info},
      deck {id, title, is_visible},
      is_tutor, current_user, courses, selected_course_id, is_admin
    + Folien-Theme-Kontext:
@@ -24,8 +24,58 @@
 <style>:root { {{ slides_theme_css | safe }} }</style>
 {# Chalkboard-Plugin (nur Tutoren/Profs): Stift-Annotationen auf der Folie
    + Whiteboard. #}
-{% if is_tutor %}
+{# Chalkboard-Stylesheet auch für Studierende: die Seiten-Leiste (.boardhandle) im Student-Whiteboard nutzt dasselbe Markup/CSS wie die der Tutoren. #}
 <link rel="stylesheet" href="{{ asset('vendor/reveal/plugin/chalkboard/style.css') }}">
+{% if is_tutor %}
+<style>
+/* Laser-Pointer (L / Farbfeld in der Chalkboard-Palette): Leuchtender
+   roter Punkt folgt dem Cursor — die Folie bleibt unverändert, Zeichnen
+   ist währenddessen auf beiden Canvases deaktiviert, der Cursor wird
+   durch den Punkt ersetzt. */
+#laser-dot {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0%, #ffb3b3 35%, #ff3b3b 80%);
+  box-shadow: 0 0 10px 3px rgba(255, 59, 59, 0.6), 0 0 26px 12px rgba(255, 59, 59, 0.28);
+  pointer-events: none;
+  z-index: 40; /* über notecanvas (24) + chalkboard (26) */
+}
+/* Laser-Spur: transparenter Vollbild-Canvas, Segment für Segment nachge-
+   zeichnet (nur, während gedrückt/gezeichnet wird) und in ~1s ausbleibt. */
+#laser-trail {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 39; /* direkt unter dem Laser-Punkt */
+}
+/* Während des Lasers ist der Cursor überall ersetzt durch den Punkt und
+   Text darf nicht markiert werden (Drag = Spur ziehen, kein Auswahl). */
+body.aicampus-laser,
+body.aicampus-laser * {
+  cursor: none !important;
+  user-select: none !important;
+}
+/* Laser-Farbfeld in der Chalkboard-Palette: runder, leuchtender Punkt
+   (cb-swatch nutzt currentColor). */
+.palette li[data-laser] {
+  color: #ff3b3b;
+}
+.slive-offline {
+  position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 60;
+  background: #b91c1c; color: #fff; padding: 4px 12px; border-radius: 999px; font-size: 13px;
+}
+.palette li[data-laser] .cb-swatch {
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffd7d7 0%, #ff3b3b 80%);
+  box-shadow: 0 0 6px 2px rgba(255, 59, 59, 0.7);
+}
+</style>
 {% endif %}
 {% endblock %}
 
@@ -34,36 +84,86 @@
   <a href="/courses/{{ course.id }}/slides">← Alle Folien</a>
   <span class="present-title">{{ deck.title }}</span>
   {% if is_tutor %}
-  <a href="/courses/{{ course.id }}/slides/{{ deck.id }}" title="Slide-Deck bearbeiten">✏️ Edit</a>
+  <a id="edit-deck-link" href="/courses/{{ course.id }}/slides/{{ deck.id }}" title="Slide-Deck bearbeiten">✏️ Edit</a>
   {% endif %}
   <button id="fullscreen-btn" title="Vollbild (oder F)">⛶</button>
-  <a href="/courses/{{ course.id }}/slides/{{ deck.id }}/present?print-pdf" target="_blank">⬇️ PDF</a>
+  <a id="pdf-link" href="/courses/{{ course.id }}/slides/{{ deck.id }}/present?print-pdf" target="_blank">⬇️ PDF</a>
 </div>
 <div class="present-shell" id="present-shell">
+  {# Lade-Meldung: sichtbar, bis das Deck gefitet ist (Present: Startfolie
+     stabil, Print: doPrint) — die rohen Sections wären sonst kurz als
+     aufgestapelte Folien zu sehen. #}
+  <div class="present-message" id="present-loading">Slides werden geladen …</div>
   <div class="reveal{% if slides_theme.template %} theme-{{ slides_theme.template }}{% endif %}{% if slides_has_logo %} slides-has-logo slides-logo-{{ slides_theme.logo_position }}{% endif %}"
        id="reveal-root">
     <div class="slides" id="reveal-slides"></div>
-  </div>
+    {# Overview-Button (unten links, spiegelbildlich zu Reveal's < > Controls
+       unten rechts). Als Kind von .reveal und AUSSERHALB von .slides →
+       Reveal's Klick-Navigation greift nicht (s. CSS). #}
+     {# Stift-Button (oben, nur Tutoren/Profs): LASER↔OFF-Toggle bzw.
+        C-Übergang (OFF↔PEN) über das Laser/Stift-Framework (s.
+        aicampusLaser — das Plugin's eigene C ist nach Live-Remounts
+        defekt). #}
+     {# Tutoren: Stift/Whiteboard-Zustände. Studierende: Notizen des Dozenten an/aus (Viewer
+        zeigt den Button nur bei freigegebenen Notizen). #}
+     <button type="button" class="slides-pen-btn"{% if is_tutor %} title="Stift (Taste C) umschalten"{% else %} style="display:none"{% endif %} aria-label="{% if is_tutor %}Stiftmodus umschalten{% else %}Notizen des Dozenten ein-/ausblenden{% endif %}">
+       <svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true">
+         <path d="M11.33 2a1.89 1.89 0 1 1 2.67 2.67L5 13.67 1.33 14.67l1-3.67L11.33 2z"></path>
+       </svg>
+     </button>
+      <button type="button" class="slides-overview-btn" title="Folien-Übersicht (Overview, Taste O) umschalten" aria-label="Folien-Übersicht umschalten">
+        <svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <rect x="1" y="1" width="6" height="6" rx="1.2"></rect>
+          <rect x="9" y="1" width="6" height="6" rx="1.2"></rect>
+          <rect x="1" y="9" width="6" height="6" rx="1.2"></rect>
+          <rect x="9" y="9" width="6" height="6" rx="1.2"></rect>
+        </svg>
+      </button>
+      {# Fullscreen-Button (oben rechts, analog Overview): dieselbe
+         Dokument-Fullscreen-Funktion wie Taste F / Toolbar-Button. #}
+      <button type="button" class="slides-fullscreen-btn" title="Vollbild (oder F) umschalten" aria-label="Vollbild umschalten">
+        <svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M2 2h5v2H4V7H2z M9 2h5v5h-2V4H9z M2 9h2v3H7V14H2z M12 9H14v5h-5v-2h3z"></path>
+        </svg>
+      </button>
+      {# Speaker-View-Fallback (nur sichtbar, wenn ?speaker=1 gesetzt war
+         und der Browser das Popup blockiert hat — s. JS nach dem Mount). #}
+      {% if is_tutor %}
+      <button type="button" id="speaker-fallback-btn" class="slides-speaker-btn"
+              title="Speaker-View öffnen (Notizen + Folie)" aria-label="Speaker-View öffnen">
+        <svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M10 5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2zm1-3a3 3 0 0 0-3-3h-1a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3h1a3 3 0 0 0 3-3zM12 6a1 1 0 1 0-2 0v1a1 1 0 1 0 2 0zm-9 5a7 7 0 0 0 5.39 6.78l.02.01A1 1 0 0 0 9 15v-1a1 1 0 0 0-.89-.99l-.01-.01A5 5 0 0 1 4 7H3zm4.4 7.46A1 1 0 0 0 8 15v-1a1 1 0 0 0-1-1z"></path>
+        </svg>
+      </button>
+      {% endif %}
+   </div>
   {# Shortcuts-Panel: erscheint in der Reveal-Overview (Esc) oben rechts
      unterhalb der dunklen Toolbar (Toggling + Aktionen: s. JS unten). #}
   <div class="present-shortcuts" id="present-shortcuts">
-    <div class="present-shortcuts-title">Shortcuts</div>
-    <button type="button" data-action="fullscreen"><kbd>F</kbd><span>Full-Screen Mode</span></button>
-    {% if is_tutor %}
-    <button type="button" data-key="83"><kbd>S</kbd><span>Speaker View</span></button>
-    {% endif %}
-    <button type="button" data-key="66"><kbd>B</kbd><span>Break</span></button>
-    {% if is_tutor %}
-    <button type="button" data-key="67"><kbd>C</kbd><span>Stift (Folie)</span></button>
-    <button type="button" data-key="87"><kbd>W</kbd><span>Whiteboard</span></button>
-    <button type="button" data-action="undo"><kbd>Strg</kbd><kbd>Z</kbd><span>Zug zurücknehmen</span></button>
-    <button type="button" data-action="redo"><kbd>Strg</kbd><kbd>Y</kbd><span>Zug wiederholen</span></button>
-    {% endif %}
-    <button type="button" data-key="79"><kbd>O</kbd><span>Overview</span></button>
-    <button type="button" data-key="80"><kbd>←</kbd><kbd>P</kbd><span>Previous Slide</span></button>
-    <button type="button" data-key="78"><kbd>→</kbd><kbd>N</kbd><span>Next Slide</span></button>
-    <button type="button" data-key="36"><kbd>Home</kbd><span>First Slide</span></button>
-    <button type="button" data-key="35"><kbd>End</kbd><span>Last Slide</span></button>
+    <button type="button" class="present-shortcuts-title" id="present-shortcuts-toggle" aria-expanded="true" aria-controls="present-shortcuts-list" title="Shortcuts ein-/ausklappen">
+      <span>Shortcuts</span>
+      <svg class="present-shortcuts-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+    <div class="present-shortcuts-list" id="present-shortcuts-list">
+      <button type="button" data-action="fullscreen"><kbd>F</kbd><span>Full-Screen Mode</span></button>
+      {% if is_tutor %}
+      <button type="button" data-key="83"><kbd>S</kbd><span>Speaker View</span></button>
+      {% endif %}
+      <button type="button" data-key="66"><kbd>B</kbd><span>Break</span></button>
+      {% if is_tutor %}
+      <button type="button" data-key="67"><kbd>C</kbd><span>Stift (Folie)</span></button>
+      <button type="button" data-key="87"><kbd>W</kbd><span>Whiteboard</span></button>
+      <button type="button" data-key="76"><kbd>L</kbd><span>Laser-Pointer</span></button>
+      <button type="button" data-key="86"><kbd>V</kbd><span id="shortcut-live-label">Live verfolgbar: aus</span></button>
+      <button type="button" data-action="undo"><kbd>Strg</kbd><kbd>Z</kbd><span>Zug zurücknehmen</span></button>
+      <button type="button" data-action="redo"><kbd>Strg</kbd><kbd>Y</kbd><span>Zug wiederholen</span></button>
+      {% endif %}
+      <button type="button" data-key="79"><kbd>O</kbd><span>Overview</span></button>
+      <button type="button" data-key="80"><kbd>←</kbd><kbd>P</kbd><span>Previous Slide</span></button>
+      <button type="button" data-key="78"><kbd>→</kbd><kbd>N</kbd><span>Next Slide</span></button>
+      <button type="button" data-key="36"><kbd>Home</kbd><span>First Slide</span></button>
+      <button type="button" data-key="35"><kbd>End</kbd><span>Last Slide</span></button>
+    </div>
   </div>
 </div>
 {% endblock %}
@@ -71,6 +171,11 @@
 {% block extra_scripts %}
 <script src="{{ asset('js/content-live.js') }}"></script>
 <script src="{{ asset('js/slides.js') }}"></script>
+{# Live-Notizen (Stift/Whiteboard/Laser): WS-Sync-Kern + Viewer (Studierende,
+   Laser, Folgen) — docs/LLM-plans/slide-annotations-live-share.md #}
+<script src="{{ asset('js/slide-live.js') }}"></script>
+<script src="{{ asset('js/slide-live-viewer.js') }}"></script>
+<script src="{{ asset('js/slide-notes-print.js') }}"></script>
 <script src="{{ asset('vendor/reveal/reveal.js') }}"></script>
 {# Highlight-Plugin (Code-Highlighting + data-line-numbers/Per-Line-Reveal;
    nutzt das global geladene highlight.js aus base.html) #}
@@ -89,10 +194,17 @@
   // Global für den Markdown-Renderer (Xrefs @sec:/@task: → Skript-Ref-Map)
   const courseId = {{ course.id }};
   const DECK_ID = {{ deck.id }};
+  const DECK_VISIBLE = {{ "true" if deck.is_visible else "false" }}; // für Studierende sichtbar? (Live-Popup nur dann)
   const FOOTER_TEXT = {{ slides_footer_text | tojson }};
   const FOOTER_ENABLED = {{ "true" if slides_theme.footer else "false" }};
   const SLIDE_THEME = {{ slides_theme | tojson }}; // aufgelöstes Theme (Seitenverhältnis …)
   const HAS_NOTES = {{ "true" if is_tutor else "false" }}; // Notes-Plugin nur für Tutoren/Profs
+  const USER_ID = {{ current_user.id }};
+  // Live-Notizen aus: Diagnose (?nolive) und Speaker-View-Vorschauen (?receiver) — letztere dürfen weder
+  // eine eigene Verbindung aufbauen noch die Position (Presence) des Dozenten überschreiben.
+  const LIVE_OFF = /[?&](nolive|receiver)\b/.test(location.search);
+  const BOARD_THEME = {{ slides_theme.board | tojson }}; // "whiteboard" | "chalkboard"
+  const LIVE_BOARD_BG = {{ asset('vendor/reveal/plugin/chalkboard/img/' ~ ('whiteboard' if slides_theme.board == 'whiteboard' else 'blackboard') ~ '.png') | tojson }};
 </script>
 <script>
 // Vollbild auf Dokumentebene umschalten (Browser-Fullscreen API).
@@ -113,6 +225,19 @@ function togglePageFullscreen() {
   if (!btn) return;
   btn.addEventListener("click", togglePageFullscreen);
 })();
+// Edit-Link: zur AKTUELLEN Folie — der Index wird per Query an den Editor
+// übergeben (?slide=<h> [&v=<v>]), dort als Start-Folie gelesen. Ohne
+// Instanz (noch kein Mount) bleibt der Link unverändert.
+document.getElementById("edit-deck-link")?.addEventListener("click", (e) => {
+  const inst = aicampusCurrentReveal;
+  if (!inst) return;
+  const idx = inst.getIndices();
+  e.preventDefault();
+  const url = new URL(e.currentTarget.href);
+  url.searchParams.set("slide", String(idx.h));
+  if (idx.v) url.searchParams.set("v", String(idx.v));
+  window.location.href = url.toString();
+});
 // Chalkboard (nur Tutoren/Profs): Strg/Cmd+Z nimmt den letzten Zug zurück,
 // Strg/Cmd+Y bzw. Strg/Cmd+Shift+Z wiederholt ihn.
 // Eigener document-Listener, weil Reveal Keydowns mit Modifikatoren
@@ -139,11 +264,718 @@ if (HAS_NOTES) {
 let aicampusCurrentReveal = null;
 let aicampusDeckMounting = false;
 
+// Overview-Button (unten links): liest die aktuelle Instanz zur Klickzeit →
+// überlebt Live-Remounts. blur(): ein fokussierter Button würde sonst Space
+// (Fragment/Weiter) doppel auslösen — Reveal's Keydown-Filter schließt
+// Buttons nicht aus (nur Input/ContentEditable/Speaker-Notes).
+document.querySelector("#reveal-root .slides-overview-btn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  e.currentTarget.blur();
+  if (aicampusCurrentReveal) aicampusCurrentReveal.toggleOverview();
+});
+
+// Stift-Button (oben, nur Tutoren/Profs): LASER → aus (+ Leiste aus),
+// nächster Klick → LASER wieder an; sonst der C-Übergang (OFF→PEN,
+// PEN→OFF). Direkt aus dem Framework, weil das Plugin's eigene C-Toggle
+// nach Live-Remounts defekt ist.
+document.querySelector("#reveal-root .slides-pen-btn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  e.currentTarget.blur();
+  if (aicampusLaser) aicampusLaser.handlePenButton();
+});
+
+// Fullscreen-Button (oben rechts): dieselbe Dokument-Fullscreen-Funktion
+// wie Taste F bzw. der Toolbar-Button.
+document.querySelector("#reveal-root .slides-fullscreen-btn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  e.currentTarget.blur();
+  togglePageFullscreen();
+});
+
+// Doppelklick-Schutz für die Corner-/Nav-Controls (Stift-, 2x2-,
+// Fullscreen- und Navigations-Buttons): manche Stifte/Trackpads produzieren
+// Doppelklicks → Toggles würden an/aus an/aus (Netto-Nichts) oder die Folie
+// doppelt springen. Zweiter Klick aufs GLEICHE Control innerhalb des
+// Fensters (WINDOW_MS, in Event-Zeit e.timeStamp gemessen — verspätet
+// verarbeitete Doppel-Events haben trotzdem einen winzigen Abstand, schnelles
+// echtes Tippen nicht) wird verschluckt. Delegation + Capture auf #reveal-root:
+// läuft vor ALLEN Ziel-Listenern (eigene + Reveal's Controls) und überlebt
+// Live-Remounts (das .controls-Element wird dabei neu angelegt).
+(function () {
+  const root = document.getElementById("reveal-root");
+  if (!root) return;
+  const lastT = new WeakMap();
+  const WINDOW_MS = 150; // gemessen in Event-Zeit (e.timeStamp), nicht in Verarbeitungszeit
+  root.addEventListener("click", (e) => {
+    const el = e.target.closest(".slides-pen-btn, .slides-overview-btn, .slides-fullscreen-btn, .controls button, .cb-actions button");
+    if (!el) return;
+    // Event-Zeit statt Date.now(): verspätet verarbeitete Doppel-Events haben
+    // trotzdem einen winzigen Abstand, schnelles echtes Tippen (>~150 ms) nicht.
+    const now = e.timeStamp;
+    if (lastT.has(el) && now - lastT.get(el) < WINDOW_MS) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    } else {
+      lastT.set(el, now);
+    }
+  }, true);
+
+  // Reveal's Navigationspfeile reagieren auf touchstart UND click. Normal
+  // unterdrückt preventDefault am touchstart den Folge-Click; bei manchen
+  // Touch-/Stift-Geräten kommt er trotzdem → 1× beim Aufsetzen, 1× beim
+  // Loslassen (bei langem Drücken entsprechend später). Der Click nach einem
+  // touchstart auf denselben Pfeil ist immer so ein Duplikat → verschlucken.
+  const touch = { el: null, down: false, tEnd: 0 };
+  const ctl = (e) => e.target.closest && e.target.closest(".controls button, .controls [class*='navigate-']");
+  root.addEventListener("touchstart", (e) => {
+    const el = ctl(e);
+    if (!el) return;
+    touch.el = el; touch.down = true; touch.tStart = Date.now();
+  }, true);
+  const touchEnded = () => { if (touch.el) { touch.down = false; touch.tEnd = Date.now(); } };
+  root.addEventListener("touchend", touchEnded, true);
+  root.addEventListener("touchcancel", touchEnded, true);
+  root.addEventListener("click", (e) => {
+    const el = ctl(e);
+    if (el && touch.el === el && ((touch.down && Date.now() - touch.tStart < 10000) || Date.now() - touch.tEnd < 1500)) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }
+  }, true);
+})();
+
+// ─── Laser-Pointer (nur Tutoren): konsistentes Modus-Framework Laser + Stift
+// Zustände (Laser-Flag + C-Zustand = Palette-Visibility):
+//   OFF   – nichts aktiv (Color-Picker verborgen)
+//   PEN   – Color-Picker + Zeichnen auf der Folie
+//   LASER – Laser-Punkt + Spur + Color-Picker, kein Zeichnen
+// Übergänge (C und L werden komplett von hier gesteuert):
+//   L (Taste oder Laser-Feld):  OFF→LASER, PEN→LASER, LASER→OFF
+//   Vier Zustände: C (Zeichnen auf Folien), W (Whiteboard), SC / SW (normale
+//   Folien; davor war C bzw. W aktiv; Start = SC).
+//   C-Taste:      W,SC,SW → C;  C → SC   (LASER auf Folie → C)
+//   W-Taste:      C,SC,SW → W;  W → SW
+//   Stift-Button: C → SC, SC → C, W → SW, SW → W (= C- bzw. W-Taste je nach
+//                 Zustand)
+//   Farbfeld/Radier:            LASER→PEN (mit der gewählten Farbe); PEN: Plugin
+//   X/Y (Farbwechsel):          LASER→PEN (der Farbwechsel greift weiterhin)
+// Der Color-Picker ist in PEN und LASER sichtbar; das Laser-Feld wird wie die
+// anderen Einträge behandelt (oben im Panel, click + touch).
+// C wird vollständig abgefangen (nicht nur beim Laser), weil das Plugin's
+// eigener C-Toggle auf dem nackten Identifier `notescanvas` (HTML Named
+// Access: window.<id>) beruht — nach einem Live-Remount existieren zwei
+// Container mit derselben ID → Named Access liefert ein NodeList → Crash.
+// Deshalb greifen C- und L-Übergänge direkt auf die aktuellen Container zu.
+// Touch/Stift verhält sich wie bei den Farben: der notescanvas fängt die
+// Events (preventDefault → kein Swipe/Navigieren, keine synthetisierten
+// Mouse-Events → kein Punkt-Springen; data-prevent-swipe → Reveal ignoriert
+// das Gesten-Event), das Plugin ist während des Lasers readOnly.
+// L überschreibt Reveal's System-Bindung L = "nach rechts" (registrierte
+// Bindings werden vor den System-Defaults geprüft).
+// Live-Remount: das Plugin legt pro Mount neue Container an (die alten bleiben
+// träge) → bind() verdrahtet pro Mount das jeweils JÜNGSTE Paar; Zustand,
+// Listener, Punkt und Spur überleben den Remount.
+const aicampusLaser = HAS_NOTES ? (function () {
+  let active = false;       // Laser an?
+  let canvases = [];        // aktuelle [notescanvas, chalkboard]-Container
+  let mx = 0, my = 0;       // letzte Pointer-Position
+  let pressed = false;      // Pointer gedrückt (Spur nur dann, wie beim Stift)
+  let strokeId = null;      // PointerId des aktiven Strokes (2. Finger/Hand/Stift wird ignoriert)
+  let strokeLastT = 0;      // letztes Event des Stroke-Pointers (Stale-Schutz)
+  let pts = [];             // Punkte der aktuellen Spur
+  let strokeEndT = 0;      // Stroke-Ende (Fade-Auslauf)
+  let prevActive = [];      // zuvor markiertes Farbfeld/Radier
+  let penBtnWasLaser = false; // Stift-Button war zuletzt LASER-Aus (s. handlePenButton)
+  let trailRaf = 0;
+  let lastKind = "C"; // normale Folien: davor C (SC) oder W (SW) aktiv
+
+  // ── Persistente DOM-Teile + Document-Listener (einmalig) ─────────────────
+  const trail = document.createElement("canvas");
+  trail.id = "laser-trail";
+  const sizeTrail = () => {
+    const dpr = window.devicePixelRatio || 1;
+    trail.width = window.innerWidth * dpr;
+    trail.height = window.innerHeight * dpr;
+    trail.style.width = window.innerWidth + "px";
+    trail.style.height = window.innerHeight + "px";
+    trail.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  window.addEventListener("resize", sizeTrail);
+  sizeTrail();
+  document.body.appendChild(trail);
+
+  const dot = document.createElement("div");
+  dot.id = "laser-dot";
+  dot.style.display = "none";
+  document.body.appendChild(dot);
+
+  // ── Laser-Position + Spurpunkte: für ALLE Eingaben (Maus, Stift, Touch)
+  // laufen nur die Pointer-Events; die Touch-Handler in bind() machen
+  // lediglich preventDefault (Capture wie bei den Farben). ─────────────────
+  // NUR EIN Pointer pro Stroke (strokeId): ein zweiter Finger/die Hand
+  // dürfte sonst den Stroke an ihre Position zurücksetzen (Segment in deren
+  // Richtung, z.B. zur Bildschirmecke) und per Up/End den laufenden Stroke
+  // unterbrechen.
+  // Live: Laserposition an den Deck-Raum (Studierende + andere Tutoren)
+  const liveLaser = (on) => {
+    const L = window.aicampusLive;
+    if (!L || !aicampusCurrentReveal) return;
+    const i = aicampusCurrentReveal.getIndices();
+    try { L.sendLaser(mx, my, pressed, on, window.innerWidth, window.innerHeight, { h: i.h || 0, v: i.v || 0 }); } catch (e) {}
+  };
+  // Punkt-/Spurgröße skaliert mit der Folie (wie Stift, Referenz-Skala 1.5)
+  const penK = () => Math.min(window.innerWidth / aicampusSlideDims.w, window.innerHeight / aicampusSlideDims.h) / 1.5;
+  const placeDot = () => { dot.style.transform = `translate(${mx}px, ${my}px) scale(${penK()})`; };
+  const laserTo = (x, y) => {
+    mx = x; my = y;
+    placeDot();
+    // Spur wie beim Stift: nur, während gedrückt/gezeichnet wird.
+    // Punkte dezimieren (>=1.5px).
+    if (active && pressed && pts.length) {
+      const last = pts[pts.length - 1];
+      if (Math.abs(mx - last.x) + Math.abs(my - last.y) >= 1.5) {
+        pts.push({ x: mx, y: my });
+        if (pts.length > 8000) pts.splice(0, 4000);
+      }
+    }
+    if (active) liveLaser(true);
+  };
+  // Neuer Stroke am REALEN Startpunkt der Eingabe (x,y) — nicht an der
+  // zuletzt bekannten Position: bei Touch ist der Finger woanders, und ein
+  // Seed mit der alten Position würde die Linie dorthin springen lassen.
+  const strokeDown = (x, y, id) => {
+    if (strokeId != null) {
+      // Stale-Schutz: Up/Cancel-Event verpasst oder PointerId gesprungen
+      // (manche Pen-Treiber) → nach 1.5s Inaktivität den Slot freigeben.
+      if (Date.now() - strokeLastT > 1500) strokeUp(null);
+      else return; // aktiver Stroke läuft → weiterer Pointer wird ignoriert
+    }
+    strokeId = id ?? -1;
+    strokeLastT = Date.now();
+    pressed = true;
+    if (active) {
+      pts = x != null ? [{ x, y }] : [];
+      // Touch/Stift: kein Hover → mx/my wären noch die ALTE Position (Punkt
+      // + übertragene Linie würden vom alten Ort zum Startpunkt springen)
+      if (x != null) { mx = x; my = y; placeDot(); }
+      liveLaser(true);
+    }
+  };
+  const strokeUp = (id) => {
+    if (strokeId != null && id != null && id !== strokeId) return; // anderer Finger
+    strokeId = null;
+    pressed = false;
+    strokeEndT = performance.now();
+    if (active) liveLaser(true);
+  };
+  document.addEventListener("pointermove", (e) => {
+    if (pressed && strokeId != null) {
+      if (e.pointerId !== strokeId) return; // nur der Stroke-Pointer
+      strokeLastT = Date.now();
+    }
+    laserTo(e.clientX, e.clientY);
+  }, { passive: true });
+  document.addEventListener("pointerdown", (e) => strokeDown(e.clientX, e.clientY, e.pointerId), { passive: true });
+  document.addEventListener("pointerup", (e) => strokeUp(e.pointerId), { passive: true });
+  document.addEventListener("pointercancel", (e) => strokeUp(e.pointerId), { passive: true });
+  // C und W werden IMMER abgefangen (Framework; s. Header — Plugin-Keys
+  // sind nach Remounts defekt). X/Y während des Lasers → Stift-Modus (der
+  // Farbwechsel greift weiterhin); sonst X/Y über Plugin/Reveal.
+  document.addEventListener("keydown", (e) => {
+    if (e.keyCode === 67) {
+      // Auch für synthetic Events (Shortcuts-Panel dispatcht auf document,
+      // wo Reveal's Handler als Bubble-Listener hängt) muss der Rest hier
+      // enden → sonst würde das Plugin C zusätzlich umschalten.
+      e.stopImmediatePropagation();
+      handleC();
+    } else if (e.keyCode === 87) {
+      e.stopImmediatePropagation();
+      handleW();
+    } else if ((e.keyCode === 38 || e.keyCode === 40) && wbOpen() && !e.altKey && !e.ctrlKey && !e.metaKey
+        && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName || "")) {
+      // Whiteboard: ↑/↓ blättern die Seiten (statt Folien-Navigation)
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      RevealChalkboard.switchBoard(RevealChalkboard.getBoard() + (e.keyCode === 40 ? 1 : -1));
+    } else if (active && (e.keyCode === 88 || e.keyCode === 89)) {
+      setActive(false);
+    }
+  }, true);
+
+  // ── Zustandsableitung ─────────────────────────────────────────────────────
+  // Der "aktive Board": Whiteboard sichtbar → Tafel, sonst Folien-Notizen.
+  // Picker/Modus beziehen sich immer auf den aktuellen Board.
+  const curBoard = () => (canvases[1]?.style.visibility === "visible" ? 1 : 0);
+  const cOn = () => {
+    const pal = canvases[curBoard()]?.querySelector(".palette");
+    return !!(pal && pal.style.visibility !== "hidden");
+  };
+  const mode = () => (active ? "LASER" : cOn() ? "PEN" : "OFF");
+
+  // ── Spur: die aktuelle Kurve als EINE Path (ein stroke() → keine
+  // Überlappungs-Verdunkelungen). Gedrückt: volle Intensität; nach dem
+  // Loslassen ~1s exponentiell aus.
+  function trailFrame(t) {
+    if (!active) {
+      cancelAnimationFrame(trailRaf);
+      trailRaf = 0;
+      return;
+    }
+    trailRaf = requestAnimationFrame(trailFrame);
+    const ctx = trail.getContext("2d");
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    if (!pts.length) return;
+    let alpha = 0.55;
+    if (!pressed) {
+      alpha = 0.55 * Math.exp(-(t - strokeEndT) / 1000 / 0.25);
+      if (alpha < 0.01) {
+        pts = [];
+        return;
+      }
+    }
+    ctx.strokeStyle = `rgba(255,59,59,${alpha})`;
+    ctx.lineWidth = 4 * penK();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+  }
+  const setTrail = (on) => {
+    if (on) {
+      strokeEndT = performance.now();
+      if (!trailRaf) trailRaf = requestAnimationFrame(trailFrame);
+    } else if (trailRaf) {
+      cancelAnimationFrame(trailRaf);
+      trailRaf = 0;
+      pts = [];
+      trail.getContext("2d").clearRect(0, 0, window.innerWidth, window.innerHeight);
+    }
+  };
+
+  // ── Aktive Markierung + pointer-events ───────────────────────────────────
+  const markLaser = (on) => {
+    canvases.forEach((c) => c?.querySelector(".palette li[data-laser]")?.classList.toggle("cb-active", on));
+  };
+  // pointer-events nach Plugin-Zustand auflösen (beide Boards): Picker
+  // sichtbar = klick/zeichbar, sonst nicht; verborgenes Chalkboard kann
+  // ohnehin nichts empfangen.
+  const restorePointerEvents = () => {
+    canvases.forEach((c) => {
+      if (!c) return;
+      const pal = c.querySelector(".palette");
+      const pickerOn = !!(pal && pal.style.visibility !== "hidden");
+      c.style.pointerEvents = pickerOn ? "auto" : "none";
+      c.querySelectorAll(".palette, .boardhandle").forEach((el) => { el.style.pointerEvents = ""; });
+    });
+  };
+
+  function setActive(on) {
+    if (on === active) return;
+    active = on;
+    liveLaser(on);
+    dot.style.display = on ? "block" : "none";
+    document.body.classList.toggle("aicampus-laser", on);
+    setTrail(on);
+    if (on) {
+      // Bisher gewähltes Farbfeld/Radier abmarkieren (bleibt gespeichert,
+      // wird beim Laser-Ausschalten wieder markiert).
+      prevActive = [];
+      canvases.forEach((c) => {
+        const li = c?.querySelector(".palette li.cb-active");
+        if (li && !li.hasAttribute("data-laser")) {
+          prevActive.push(li);
+          li.classList.remove("cb-active");
+        }
+      });
+      // Input-Capture wie im PEN-Modus: der notescanvas bleibt "auto" und
+      // fängt Maus UND Touch (Touch-Handler in bind()); nur das Chalkboard
+      // ist unter dem Laser nicht klickbar. Das Plugin wird readOnly →
+      // kein Zeichnen mehr über seine eigenen Handler, seine W/C/X/Y/D-
+      // Tasten sind inaktiv.
+      canvases.forEach((c) => {
+        if (!c) return;
+        // Der notescanvas fängt immer (egal ob sein Picker sichtbar ist),
+        // das Chalkboard unter dem Laser nicht — die Paletten bleiben
+        // klickbar (Child mit pe auto durchschlägt pe none).
+        c.style.pointerEvents = c.id === "notescanvas" ? "auto" : "none";
+        c.querySelectorAll(".palette, .boardhandle").forEach((el) => { el.style.pointerEvents = "auto"; });
+      });
+      RevealChalkboard.configure({ readOnly: true });
+    } else {
+      prevActive.forEach((li) => li.classList.add("cb-active"));
+      prevActive = [];
+      restorePointerEvents();
+      RevealChalkboard.configure({ readOnly: false });
+    }
+    markLaser(on);
+  }
+
+  // ── Übergänge (s. Header) ────────────────────────────────────────────────
+  // C-Modus (Color-Picker) direkt auf dem aktuellen Container anwenden —
+  // Spiegel der Plugin-Zweige (show/hide), ohne den Plugin-Toggle:
+  const showPicker = () => {
+    const c = canvases[curBoard()];
+    if (!c) return;
+    const pal = c.querySelector(".palette");
+    if (pal) pal.style.visibility = "visible";
+    if (c.id === "notescanvas") c.style.background = "rgba(0,0,0,0)";
+    c.style.pointerEvents = "auto";
+  };
+  const hidePicker = () => {
+    const c = canvases[curBoard()];
+    if (!c) return;
+    const pal = c.querySelector(".palette");
+    if (pal) pal.style.visibility = "hidden";
+    if (c.id === "notescanvas") c.style.background = "rgba(0,0,0,0)";
+    c.style.pointerEvents = "none";
+  };
+  // L: OFF→LASER (Color-Picker zuerst), PEN→LASER, LASER→OFF (Laser + Picker).
+  // Auf beiden Boards identisch.
+  function handleL() {
+    penBtnWasLaser = false; // Laser per Taste geändert → Button-Merker ungültig
+    if (mode() === "LASER") {
+      setActive(false);
+      if (curBoard() === 0) hidePicker(); // auf der Tafel bleibt der Picker an
+    } else if (mode() === "PEN") {
+      setActive(true);
+    } else {
+      showPicker();
+      setActive(true);
+    }
+  }
+  // Zustand C / W / S (S = normale Folien, lastKind unterscheidet SC / SW).
+  const wbOpen = () => curBoard() === 1;
+  const markFirstColor = () => {
+    const marked = canvases[curBoard()]?.querySelector(".palette li.cb-active");
+    if (!marked || marked.hasAttribute("data-laser")) RevealChalkboard.colorIndex(0);
+  };
+  // Whiteboard schließen → normale Folien (Picker aus), merkt "davor W"
+  const closeBoard = () => {
+    RevealChalkboard.toggleChalkboard();
+    hidePicker();
+    lastKind = "W";
+  };
+  // C-Taste: W,S → C;  C → SC.  (Laser auf der Folie → Stift, wie bisher.)
+  function handleC() {
+    penBtnWasLaser = false; // Pen/Laser per Taste geändert → Button-Merker ungültig
+    if (wbOpen()) {
+      if (active) setActive(false);
+      RevealChalkboard.toggleChalkboard();
+      showPicker();
+      markFirstColor();
+    } else if (active) {
+      setActive(false);
+      markFirstColor();
+    } else if (cOn()) {
+      hidePicker();
+      lastKind = "C";
+    } else {
+      showPicker();
+      markFirstColor(); // beim ersten Öffnen markiert das Plugin noch keine Farbe
+    }
+  }
+  // W-Taste: C,S → W;  W → SW.
+  function handleW() {
+    if (!canvases[1]) return;
+    if (wbOpen()) closeBoard();
+    else {
+      RevealChalkboard.toggleChalkboard();
+      showPicker();
+    }
+  }
+
+  // ── Pro-Mount-Verdrahtung (wird aus aicampusDoMount aufgerufen) ─────────
+  function bind() {
+    // Alter Zustand (die alten Container sitzen noch in `canvases`):
+    const wbWasOn = canvases[1]?.style.visibility === "visible";
+    const pickerWasOn = wbWasOn ? true : (() => {
+      const p = canvases[0]?.querySelector(".palette");
+      return !!(p && p.style.visibility !== "hidden");
+    })();
+    const lastOf = (sel) => {
+      const els = document.querySelectorAll(sel);
+      return els.length ? els[els.length - 1] : null;
+    };
+    canvases = [lastOf("#reveal-root > #notescanvas"), lastOf("#reveal-root > #chalkboard")];
+
+    // Touch-Capture: identisch wie bei den Farben — der Container fängt
+    // das Touch-Event ab und preventDefaultet es (kein Scroll, keine
+    // synthetisierten Mouse-Events → der Punkt springt nicht; der Container
+    // trägt data-prevent-swipe → Reveal's Swipe-Navigation ignoriert es).
+    // Die eigentliche Logik (Punkt, Stroke) läuft NUR über die
+    // Pointer-Events — die decken Maus, Stift und Touch einheitlich ab
+    // (Pointer- und Touch-Ids sind verschiedene Welten → nicht mischen).
+    const nc = canvases[0];
+    if (nc) {
+      const noDefault = (e) => e.preventDefault();
+      nc.addEventListener("touchstart", noDefault, { passive: false });
+      nc.addEventListener("touchmove", noDefault, { passive: false });
+      nc.addEventListener("touchend", noDefault, { passive: false });
+      nc.addEventListener("touchcancel", noDefault, { passive: false });
+    }
+
+    canvases.forEach((c) => {
+      const ul = c?.querySelector(".palette ul");
+      if (!ul) return;
+      if (!ul.querySelector("li[data-laser]")) {
+        const li = document.createElement("li");
+        li.setAttribute("data-laser", "true");
+        li.title = "Laser-Pointer (L)";
+        li.innerHTML = '<span class="cb-swatch"></span>';
+        // Wie die anderen Einträge: click UND touchstart (auf Touch-Geräten
+        // wird click hier nicht zuverlässig ausgelöst — das Plugin bindet
+        // deshalb beide). lastTouchGuard: falls click doch noch nach
+        // touchstart kommt, nicht doppelt umschalten.
+        let lastTouch = 0;
+        li.addEventListener("click", () => {
+          if (Date.now() - lastTouch < 700) return;
+          handleL();
+        });
+        li.addEventListener("touchstart", () => {
+          lastTouch = Date.now();
+          handleL();
+        });
+        ul.insertBefore(li, ul.firstChild); // ganz oben im Color-Picker
+      }
+      // Action-Leiste UNTER den Farbfeldern: Undo (Strg+Z), Redo (Strg+Y),
+      // Mülleimer (Entf) — gestapelt, wirkt auf das aktuelle Board (das
+      // Plugin's mode: Tafel sichtbar → Tafel, sonst Folie). Wie die Laser-
+      // Zeile: click UND touchstart (der Container preventDefaultet
+      // touchstart → click würde unterbleiben), lastTouchGuard gegen
+      // Doppel-Auslösung.
+      const pal = c.querySelector(".palette");
+      if (pal && !pal.querySelector(".cb-actions")) {
+        const acts = document.createElement("div");
+        acts.className = "cb-actions";
+        const run = (a) => {
+          if (a === "board") (curBoard() === 1 ? handleC : handleW)(); // nur C ↔ W
+          else if (a === "undo") RevealChalkboard.undo();
+          else if (a === "redo") RevealChalkboard.redo();
+          else RevealChalkboard.clear();
+        };
+        [
+          ["board", "Zwischen Zeichnen auf Folien (C) und Whiteboard (W) wechseln",
+            '<svg viewBox="0 0 16 16" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1"></rect><path d="M1.5 13.5h13"></path></svg>'],
+          ["undo", "Zug zurücknehmen (Strg+Z)",
+            '<svg viewBox="0 0 16 16" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3.5 2.5 6.5l3 3"></path><path d="M2.5 6.5H9a3.5 3.5 0 0 1 0 7H5"></path></svg>'],
+          ["redo", "Zug wiederholen (Strg+Y)",
+            '<svg viewBox="0 0 16 16" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 3.5l3 3-3 3"></path><path d="M13.5 6.5H7a3.5 3.5 0 0 0 0 7h4"></path></svg>'],
+          ["clear", "Alle Zeichnungen löschen (Entf)",
+            '<svg viewBox="0 0 16 16" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11"></path><path d="M5.5 4.5v-2h5v2"></path><path d="M4 4.5l.8 9h6.4l.8-9"></path></svg>'],
+        ].forEach(([a, title, svg]) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.setAttribute("data-cb-action", a);
+          b.title = title;
+          b.setAttribute("aria-label", title);
+          b.innerHTML = svg;
+          let lastTouch = 0;
+          b.addEventListener("click", () => {
+            if (Date.now() - lastTouch < 700) return;
+            run(a);
+          });
+          b.addEventListener("touchstart", () => {
+            lastTouch = Date.now();
+            run(a);
+          });
+          acts.appendChild(b);
+        });
+        pal.appendChild(acts);
+      }
+      // Farbfeld/Radier anklicken/antippen, während der Laser aktiv ist →
+      // erst in den Stift-Modus zurück, dann die gewählte Farbe setzen
+      // (capture: vor dem Plugin-Farb-Handler).
+      const pickPen = (e) => {
+        if (active && e.target.closest("li[data-color], li[data-eraser]")) setActive(false);
+      };
+      ul.addEventListener("click", pickPen, true);
+      ul.addEventListener("touchstart", pickPen, true);
+    });
+
+    // Pro Mount frische Reveal-Instanz (und frisches Keyboard) → Binding neu
+    // registrieren. (Das Plugin bindet seine Keys über dieselbe Instanz-API.)
+    aicampusCurrentReveal.addKeyBinding(
+      { keyCode: 76, key: "L", description: "Toggle laser pointer" },
+      handleL,
+    );
+
+    // Zustand überlebt den Remount (neue Container starten mit pe none +
+    // verborgenem Picker, Whiteboard zu): Tafel, Picker und Laser neu anwenden.
+    if (wbWasOn) {
+      RevealChalkboard.toggleChalkboard();
+    }
+    if (pickerWasOn) showPicker();
+    if (active) {
+      active = false;
+      setActive(true);
+      showPicker(); // LASER ⇒ Picker ist immer sichtbar
+    }
+  }
+
+  // Stift-BUTTON (unten links): C → SC, SC → C, W → SW, SW → W, d.h. die
+  // C- bzw. W-Taste je nach aktuellem Zustand. Laser: LASER → aus (+ Leiste
+  // aus, wie L), merkt "war Laser"; danach (normale Folien) schaltet der
+  // nächste Klick den Laser wieder an.
+  function handlePenButton() {
+    if (active) {
+      handleL();
+      penBtnWasLaser = true; // NACH handleL: dessen Reset überleben
+    } else if (!wbOpen() && !cOn() && penBtnWasLaser) {
+      penBtnWasLaser = false;
+      showPicker();
+      setActive(true);
+    } else if (wbOpen() || (!cOn() && lastKind === "W")) {
+      handleW();
+    } else {
+      handleC();
+    }
+  }
+
+  // Zeichen-/Whiteboard-/Laser-Modus beenden (wie Klicks auf den Stift-Button bis „aus“,
+  // z. B. beim Öffnen der Overview)
+  function leaveDrawing() {
+    for (let i = 0; i < 3 && mode() !== "OFF"; i++) handlePenButton();
+  }
+
+  return { bind, handleC, handlePenButton, leaveDrawing };
+})() : null;
+
 // Deck (neu) mounten: Inhalt laden → Sections → neue Reveal-Instanz.
 // isLive = Live-Remount via MCP: die Folie des Nutzers bleibt erhalten;
 // Lade-Fehler/leeres Deck → Reload (sauberer Zustand, Hash bleibt erhalten).
+// ── Live-Notizen, Tutor-Seite (einmalig verdrahtet; überlebt Remounts) ─────
+// Remote-Ops anderer Tutoren → Plugin; Presence (Folie/Whiteboard/Board) →
+// Server; Offline-Hinweis; Resync nach Reconnect.
+let aicampusLiveBound = false;
+function aicampusLiveTutorBind() {
+  if (aicampusLiveBound) return;
+  aicampusLiveBound = true;
+  const L = window.aicampusLive;
+  const toPlugin = (m) => {
+    if (!window.RevealChalkboard) return;
+    if (m.slide === L.WB) {   // globales Whiteboard: f = Seite
+      RevealChalkboard.applyRemote({ kind: m.kind, mode: 1, h: 0, v: 0, f: m.f, events: m.events, sids: m.sids });
+      return;
+    }
+    const hv = L.hvFor(m.slide);
+    if (!hv) return;
+    RevealChalkboard.applyRemote({
+      kind: m.kind, mode: m.mode, h: hv.h, v: hv.v,
+      f: m.f >= 0 ? m.f : (L.hasFrag(m.slide) ? -1 : undefined),
+      events: m.events, sids: m.sids,
+    });
+  };
+  L.on("remote-op", (m) => {
+    if (m.kind === "reset_all") { if (window.RevealChalkboard) RevealChalkboard.applyRemote({ kind: "reset_all" }); return; }
+    toPlugin(m);
+    // gemeinsame History: Hinweis, wenn MEIN Undo/Redo etwas eines anderen Dozenten betraf
+    if (m.author && String(m.by) === L.userKey) {
+      aicampusToast(`${m.kind === "remove" ? "undo" : "redo"}: ${m.what} von ${m.author}`);
+    }
+  });
+  // Zeilen vom Server übernehmen, deren rev vom lokalen Stand abweicht
+  const resync = async (uid) => {
+    try {
+      await L.flush();
+      const rows = await L.fetchRows(uid);
+      for (const r of rows) {
+        const key = L.rowKey(r.uid, r.mode, r.f);
+        if ((L.revs.get(key) || 0) === r.rev) continue;
+        L.revs.set(key, r.rev);
+        toPlugin({ kind: "replace", slide: r.uid, mode: r.mode, f: r.f, events: r.events });
+      }
+    } catch (e) { console.warn("[live] Resync fehlgeschlagen", e); }
+  };
+  L.on("gap", (d) => resync(d.uid));
+  let opened = false;
+  L.on("open", () => { if (opened) { L.resendView(); resync(null); } opened = true; });
+
+  // Presence: Folie/Fragment/Whiteboard/Board + Tab-Sichtbarkeit (~3×/s, nur bei Änderung)
+  setInterval(() => {
+    const r = aicampusCurrentReveal;
+    if (!r || !window.RevealChalkboard) return;
+    const i = r.getIndices();
+    L.sendView({ h: i.h || 0, v: i.v || 0, f: i.f, mode: RevealChalkboard.getMode(),
+      board: RevealChalkboard.getBoard(), active: !document.hidden });
+  }, 300);
+
+  // Offline-Hinweis (Striche werden nicht gespeichert)
+  const badge = document.createElement("div");
+  badge.className = "slive-offline";
+  badge.textContent = "⚠ Offline – Notizen werden nicht gespeichert";
+  badge.style.display = "none";
+  document.body.appendChild(badge);
+  L.on("status", (st) => { badge.style.display = st === "offline" && L.active ? "" : "none"; });
+
+  // Live verfolgbar (der Dozent entscheidet; Zustand gilt pro Verbindung): Taste V
+  const liveLabel = document.getElementById("shortcut-live-label");
+  L.on("live", (on) => { if (liveLabel) liveLabel.textContent = "Live verfolgbar: " + (on ? "an" : "aus"); });
+  document.addEventListener("keydown", (e) => {
+    if (e.keyCode !== 86 || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;   // V (Strg+V = Einfügen)
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(input|select|textarea)$/i.test(t.tagName || ""))) return;
+    L.setLive(!L.live);
+    aicampusToast(L.live ? "Live verfolgbar: an – Studierende können dir folgen" : "Live verfolgbar: aus");
+  });
+}
+
+// Kurzer Hinweis unten in der Präsentation: leicht transparent, blendet sanft ein und aus
+function aicampusToast(msg) {
+  const t = document.createElement("div");
+  t.className = "slive-toast";
+  t.textContent = msg;
+  t.style.cssText = "opacity:0;background:rgba(17,24,39,.7);transition:opacity .25s ease;pointer-events:none";
+  document.getElementById("reveal-root").appendChild(t);
+  requestAnimationFrame(() => requestAnimationFrame(() => { t.style.opacity = "1"; }));
+  setTimeout(() => { t.style.opacity = "0"; }, 1500);
+  setTimeout(() => t.remove(), 1800);
+}
+
+// Beim Start der Präsentation (Dozenten): live verfolgbar machen? Schließen / Klick daneben / Esc = Nein.
+function aicampusAskLive() {
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font-family:sans-serif";
+  const card = document.createElement("div");
+  card.style.cssText = "background:#fff;color:#111;border-radius:12px;padding:20px 24px;max-width:440px;box-shadow:0 10px 40px rgba(0,0,0,.4)";
+  card.innerHTML = '<div style="font-weight:600;font-size:17px;margin-bottom:8px">Live verfolgbar machen?</div>'
+    + '<div style="font-size:14px;color:#444;margin-bottom:16px">Studierende können dir dann live folgen '
+    + '(Folie, Laserpointer, bei freigegebenen Notizen auch Stift und Whiteboard). '
+    + 'Mit der Taste <b>V</b> kannst du das jederzeit ändern.</div>';
+  const row = document.createElement("div");
+  row.style.cssText = "display:flex;gap:8px;justify-content:flex-end";
+  const close = (on) => {
+    document.removeEventListener("keydown", onEsc, true);
+    box.remove();
+    if (on) aicampusLive.setLive(true);
+  };
+  const onEsc = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(false); } };
+  const btn = (txt, primary, on) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = txt;
+    b.style.cssText = "padding:6px 14px;border-radius:8px;font-size:14px;cursor:pointer;border:1px solid #ccc;background:"
+      + (primary ? "#2563eb;color:#fff;border-color:#2563eb" : "#fff;color:#111");
+    b.addEventListener("click", () => close(on));
+    return b;
+  };
+  row.append(btn("Nein", false, false), btn("Ja, live verfolgbar", true, true));
+  card.appendChild(row);
+  box.appendChild(card);
+  box.addEventListener("click", (ev) => { if (ev.target === box) close(false); });
+  document.addEventListener("keydown", onEsc, true);
+  document.body.appendChild(box);
+}
+let aicampusLiveAsked = false;
+
+let aicampusLiveInited = false;
+let aicampusSlideDims = { w: 960, h: 540 }; // Folien-Config-Raum (Laser-/Stiftgröße)
 async function aicampusDoMount() {
   const isLive = aicampusCurrentReveal != null;
+  // Live-Notizen: ausstehende Striche vor dem Remount zum Server (der Mount
+  // seedet das Plugin danach frisch aus dem Serverstand).
+  if (isLive && HAS_NOTES) { try { await aicampusLive.flush(); } catch (e) {} }
   // Live-Remount: Folie des Nutzers merken + alte Instanz destroyen
   let posH = 0, posV = 0;
   if (isLive) {
@@ -154,19 +986,20 @@ async function aicampusDoMount() {
   const shell = document.getElementById("present-shell");
 
   // Deck-Inhalt laden
-  let content;
+  let content, slideUids = null;
   try {
     const res = await fetch(`/api/courses/${courseId}/materials/${DECK_ID}`, { credentials: "same-origin" });
     if (!res.ok) throw new Error("Nicht geladen");
     const data = await res.json();
     content = data.content || "";
+    slideUids = data.slide_uids || null; // Folien-IDs der Live-Notizen
   } catch (e) {
     if (isLive) { location.reload(); return; }
     shell.innerHTML = '<div class="present-message">Fehler beim Laden des Slide-Decks.</div>';
     return;
   }
 
-  const slides = await parseSlides(content);
+  const slides = await parseSlides(content, slideUids);
   if (slides.length === 0) {
     if (isLive) { location.reload(); return; }
     shell.innerHTML = '<div class="present-message">Dieses Deck enthält noch keine Folien.</div>';
@@ -179,6 +1012,15 @@ async function aicampusDoMount() {
   // Footer am Canvas-Element (wandert nicht mit den Slide-Transitions)
   if (FOOTER_ENABLED && FOOTER_TEXT) slidesEl.setAttribute("data-footer", FOOTER_TEXT);
   if (isLive) slidesEl.innerHTML = ""; // alte Sections (Live-Remount)
+  // Deck VOR dem Section-Build verbergen: die rohen <section>-Elemente
+  // (noch ohne Reveal-Positionierung) würden sonst kurz als aufgestapelte
+  // Folien gemalt, bevor initialize() sie anordnet. visibility:hidden
+  // behält das Layout (Reveal's initialize misst weiter). Während der
+  // Verdeckung ist die Lade-Meldung (in der present-shell) sichtbar.
+  // Un-Hide: Present — wenn die Applet-/Font-Lade-Phase der Startfolie
+  // gefitet ist (Block nach initialize()); Print — in doPrint direkt vor
+  // window.print() (der Export wird dadurch nicht blockiert).
+  document.getElementById("reveal-root").style.visibility = "hidden";
   for (let h = 0; h < slides.length; h++) {
     const footer = FOOTER_ENABLED && FOOTER_TEXT ? FOOTER_TEXT : null;
     // Folien-Position (S-Nummern unlabeled Subfigure-Komplexe):
@@ -190,6 +1032,91 @@ async function aicampusDoMount() {
   const ratio = (SLIDE_THEME && SLIDE_THEME.aspect_value) || 16 / 9;
   const SLIDE_W = 960;
   const SLIDE_H = Math.round(SLIDE_W / ratio);
+  aicampusSlideDims = { w: SLIDE_W, h: SLIDE_H };
+
+  // Live-Notizen: uid ↔ (h,v); Tutor: Serverstand ins Plugin-Storage seeden
+  // (vor Reveal-/Plugin-Init, das `config.storage` synchron liest).
+  if (!/print-pdf/.test(window.location.search) && !LIVE_OFF) {
+    aicampusLive.setDeck(slidesEl);
+    if (!aicampusLiveInited) {
+      aicampusLiveInited = true;
+      aicampusLive.init({ courseId, deckId: DECK_ID, tutor: HAS_NOTES, userId: USER_ID, slideW: SLIDE_W, slideH: SLIDE_H });
+    }
+    if (HAS_NOTES) await aicampusLive.seedTutor("aicampus-chalkboard-" + courseId + "-" + DECK_ID);
+  }
+
+  // KaTeX-Webfonts VOR dem Fit fertig laden: der Build (KaTeX-Rendering)
+  // hat sie angefordert — misst der Fit mit Fallback-Fonts, ist die Skala
+  // falsch und jeder spätere Font-Load-Batch fitet per loadingdone neu →
+  // sichtbare Skala-Stufen beim Laden ("oszillierendes Auto-Scale").
+  // Alle @font-face-Faces EXPLIZIT parallel laden (face.load()): der
+  // Status-Poll allein reicht nicht — das ~800-ms-Budget reicht im
+  // Netzwerk nicht, und zwischen Load-Requests ist der Status kurz
+  // "loaded" (Race). Max. 2500 ms: ein verhängener Load blockiert nicht.
+  try {
+    // FontFaceSet ist iterabel, hat aber KEIN forEach → values() nutzen.
+    const _faces = [...document.fonts.values()];
+    await Promise.race([
+      Promise.all(_faces.map((f) => f.load().catch(() => null))),
+      new Promise((r) => setTimeout(r, 2500)),
+    ]);
+  } catch (e) { /* Font-Status-Probleme dürfen den Mount nicht brechen */ }
+
+  // Auto-Fit: Folienkörper (alles nach der Überschrift) auf die Folie
+  // skalieren — synchron, vor dem ersten Render (s. fitSlides in slides.js).
+  // NUR PRESENT: im Print sind die Metriken (Code ohne Max-Höhe, etc.) erst
+  // bekannt, wenn Reveal html.print-pdf gesetzt hat — der Screen-Fit wäre
+  // reine Verworfen-Arbeit. Der Print wird bei Class-Set gefitet (doPrintFit).
+  if (!/print-pdf/.test(window.location.search)) {
+    fitSlides(slidesEl, SLIDE_W, SLIDE_H);
+  }
+
+  // PDF-Export: die print-pdf-CSS-Regeln (u. a. Code-Blöcke ohne Max-Höhe)
+  // ändern die Inhaltshöhen → sobald Reveal html.print-pdf setzt, ALLE
+  // Folien neu fiten. Muss vor setupPDF's scrollHeight-Messung laufen (die
+  // erfolgt 2 Animation-Frame nach dem Class-Set; der MutationObserver
+  // feuert als Microtask davor — Timing s. wireKatexFragmentResort).
+  if (/print-pdf/.test(window.location.search)) {
+    // Folienbreite schon für Reveal's Höhenmessung (setupPDF) fest — sonst hängt
+    // sie vom Fenster ab (Handy: schmal → mehr Umbrüche → "zu hohe" Folien).
+    document.documentElement.style.setProperty("--pdf-slide-w", SLIDE_W + "px");
+    const doPrintFit = () => fitSlides(slidesEl, SLIDE_W, SLIDE_H);
+    if (document.documentElement.classList.contains("print-pdf")) {
+      doPrintFit();
+    } else {
+      const mo = new MutationObserver(() => {
+        if (!document.documentElement.classList.contains("print-pdf")) return;
+        mo.disconnect();
+        doPrintFit();
+      });
+      mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    }
+    // Vor initialize() (das html.print-pdf setzt + setupPDF auslöst) auf
+    // Webfonts (KaTeX) + Bilder warten: sonst berechnen doPrintFit +
+    // setupPDF's Seitenhöhe die Skala mit ungeladenen Metriken (zu kleine
+    // gemessene Höhe → zu große Skala → Y-Overflow im PDF). Mit finalen
+    // Metriken ist die Print-Skala identisch zur Präsentation (die refittet
+    // ebenfalls erst nach dem Font-Load). Timeout: ein kaputtes Bild darf
+    // den Export nicht hängen lassen.
+    await Promise.race([
+      (async () => {
+        try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) {}
+        const imgs = [...slidesEl.querySelectorAll("img")];
+        await Promise.all(imgs.map((im) => im.complete
+          ? null
+          : new Promise((r) => { im.onload = im.onerror = r; })));
+      })(),
+      new Promise((r) => setTimeout(r, 6000)),
+    ]);
+  }
+
+  // ALLE Applets jetzt (im verdeckten Deck) laden: lazy würde sie erst auf
+  // der jeweils sichtbaren Folie starten — deren Webfont-Phase (Höhe ändert
+  // sich pro Font-Batch) wäre dann sichtbar ("oszillierendes Auto-Scale"
+  // beim Navigieren). Im Hintergrund settle sie, bevor der Nutzer hin-
+  // navigiert; der Block nach initialize() wartet zusätzlich auf die
+  // Startfolie.
+  slidesEl.querySelectorAll("iframe.aicampus-applet").forEach((f) => { f.loading = "eager"; });
 
   const reveal = new Reveal(document.getElementById("reveal-root"), {
     embedded: true, // Reveal übernimmt sonst <body> als Viewport (Full-Page-Mode);
@@ -206,6 +1133,11 @@ async function aicampusDoMount() {
     slideNumber: true,
     width: SLIDE_W,
     height: SLIDE_H,
+    // ?print-pdf: KEIN Seitenrand — Folie + Bg füllen die Druckseite
+    // randlos aus. Mit dem Default (4%) bliebe ein weißer Rahmen um jede
+    // Seite, und die Seitenzahl (am Seitenrand, 15px) läge AUSSERHALB des
+    // Folien-Hintergrundbilds. On-Screen gilt der Default (Letterbox).
+    margin: /print-pdf/.test(window.location.search) ? 0 : 0.04,
     // Gezoomte Applets ({zoom=X}) überspringt das Auto-Animate — der
     // Inline-Transform bleibt erhalten (s. aicampusAutoAnimateMatcher).
     autoAnimateMatcher: aicampusAutoAnimateMatcher,
@@ -217,13 +1149,47 @@ async function aicampusDoMount() {
     // F = Seiten-Vollbild (togglePageFullscreen) statt Reveal-Viewport:
     // nur so bleiben Toolbar + Shortcuts-Panel im Vollbild sichtbar.
     // (User-defined Bindings haben Vorrang vor Reveal's System-Bindings.)
-    keyboard: { 70: togglePageFullscreen },
+    keyboard: {
+      70: togglePageFullscreen,
+      // V ist bei Reveal zusätzlich ein Alias für Pause/Break (B) → entfernen:
+      // V gehört dem Live-Verfolgen (Dozenten, s. aicampusLiveTutorBind). Ein
+      // benutzerdefinierter Eintrag hat Vorrang vor dem Reveal-Default.
+      86: () => {},
+      // Space/Enter in der Overview: das markierte Slide öffnen und DORT
+      // bleiben. Natives Space würde deactivate() und danach NOCH next()
+      // aufrufen → ein Slide zu weit. Außerhalb der Overview exakt das
+      // native Space-Verhalten (Shift+Space = zurück). Enter war nativ
+      // ungebunden und wirkt nur in der Overview. (Reveal filtert Keydowns
+      // in Input/Speaker-Notes vor den Bindings selbst.)
+      32: (e) => {
+        if (aicampusCurrentReveal && aicampusCurrentReveal.isOverview()) {
+          aicampusCurrentReveal.toggleOverview();
+        } else if (e.shiftKey) {
+          aicampusCurrentReveal.prev({ skipFragments: e.altKey });
+        } else {
+          aicampusCurrentReveal.next({ skipFragments: e.altKey });
+        }
+      },
+      13: () => {
+        if (aicampusCurrentReveal && aicampusCurrentReveal.isOverview()) {
+          aicampusCurrentReveal.toggleOverview();
+        }
+      },
+    },
     // Chalkboard (nur Tutoren/Profs): Stift-Annotationen (C) + Whiteboard.
     // W statt B: B (66) ist Reveal's Build-in-Break/Blackout und bleibt so.
     // storage: sessionStorage-Schlüssel pro Deck → Zeichnungen überleben
     // Reloads innerhalb derselben Browsersession (Tab).
     chalkboard: HAS_NOTES ? {
       storage: "aicampus-chalkboard-" + courseId + "-" + DECK_ID,
+      // Notes-Canvas (C, Stift-Modus über der Folie) bleibt VOLLSTÄNDIG
+      // transparent: Der Plugin-Default background[0] ist ein 10%-grauer
+      // Schleier (rgba(127,127,127,.1)), der die Folie sichtbar abdunkelt.
+      // background[1] (Textur) bleibt die Theme-Textur — die dient nur dem
+      // Chalkboard-Modus (W) und dem Radiergummi-Pattern.
+      // theme: Tafel-Art aus dem Design (Whiteboard = Filzstifte, Blackboard = Kreide).
+      theme: BOARD_THEME,
+      background: [ "rgba(0,0,0,0)", LIVE_BOARD_BG ],
       keyBindings: {
         // keyCode 87 = Großbuchstaben-ASCII von "W": Moderne Browser (Chrome
         // & Co.) melden bei keydown 65-90, nicht den legacy-Kleinbuchstaben-Code (119).
@@ -235,7 +1201,64 @@ async function aicampusDoMount() {
   // Code-LaTeX nach Reveal's Highlight-Pass
   aicampusWireCodeMath(reveal);
   await reveal.initialize();
+  // In-body-Applets der Startfolie: VOR dem ersten sichtbaren Frame laden
+  // lassen, bis ihre Höhe stabil ist, DANN neu fiten. Ohne das zeigt der
+  // erste Paint den Fit mit der Iframe-Standardhöhe, und jeder Applet-
+  // Höhendrop (eigener HTML-Load + dessen Webfonts → mehrere
+  // postMessages) triggert einen Refit → sichtbare Skala-Stufen beim
+  // Laden ("oszillierendes Auto-Scale"). Das Deck ist seit vor
+  // initialize() unsichtbar; hier (nur Present) wird es erst sichtbar.
+  // Print bleibt bis doPrint verdeckt.
+  if (!/print-pdf/.test(window.location.search)) {
+    const _root = document.getElementById("reveal-root");
+    try {
+      const _sec = slidesEl.querySelector(":scope > section.present") || slidesEl.children[0];
+      const _applets = _sec ? [..._sec.querySelectorAll("iframe.aicampus-applet")] : [];
+      const _t0 = Date.now();
+      for (const f of _applets) {
+        if (Date.now() - _t0 > 5000) break; // Applets dürfen den Mount nicht hängen lassen
+        // Warten, bis der Parent die Applet-Höhe angewendet hat
+        // (__appletSettled, gesetzt im Message-Handler von
+        // markdown-renderer.js: Applet-Font-Phase abgewartet, Höhe 1 s
+        // stabil, min. 2 s nach der ersten Message). Erst dann ist der
+        // Fit endgültig — sonst zeigt der erste sichtbare Frame den
+        // Fit ohne Applet-Höhe und die spätere Anwendung wäre eine
+        // sichtbare Skala-Stufe. Cap: 4000 ms pro Applet (defektes/
+        // fremdes Applet ohne Message darf den Mount nicht hängen lassen).
+        await new Promise((res) => {
+          const tEnd = Date.now() + 4000;
+          const iv = setInterval(() => {
+            if (f.__appletSettled || Date.now() > tEnd) { clearInterval(iv); res(); }
+          }, 100);
+        });
+      }
+      if (_sec) {
+        // Applet-Höhen sind neu → Fit-Cache der Startfolie ist veraltet.
+        aicampusInvalidateSlideFit(_sec);
+        fitSlideSection(_sec, SLIDE_W, SLIDE_H);
+      }
+    } catch (e) { /* Applet-Problem darf den Mount nicht brechen */ }
+    _root.style.visibility = "";
+    document.getElementById("present-loading")?.remove();
+  }
   aicampusCurrentReveal = reveal;
+  // Live-Notizen: Viewer (Studierende) bzw. Laser/Folgen (Tutoren)
+  if (!/print-pdf/.test(window.location.search) && !LIVE_OFF) {
+    aicampusLiveViewer.mount({
+      reveal, root: document.getElementById("reveal-root"), tutor: HAS_NOTES,
+      deckId: DECK_ID, courseId, slideW: SLIDE_W, slideH: SLIDE_H,
+      assetBoard: LIVE_BOARD_BG, board: BOARD_THEME, selfUserId: USER_ID,
+    });
+    if (HAS_NOTES) aicampusLiveTutorBind();
+    // Dozent startet die Präsentation (nicht bei Remounts/Speaker-View): Live-Verfolgen erlauben?
+    if (HAS_NOTES && !isLive && !aicampusLiveAsked && DECK_VISIBLE && !/receiver/i.test(window.location.search)) {
+      aicampusLiveAsked = true;
+      aicampusAskLive();
+    }
+  }
+  // Laser-Pointer (nur Tutoren): Taste L + Color-Picker-Feld am frischen
+  // Chalkboard-Container verdrahten (s. aicampusLaser oben).
+  aicampusLaser?.bind();
   // Live-Remount: zur Folie des Nutzers zurück. Der Hash zeigt schon darauf
   // (hash: true) — slide() als Absicherung, rAF gegen Reveal's interne
   // URL-Lektüre beim Start (Muster aus slides.html, Voll-Deck-Upgrade).
@@ -251,6 +1274,39 @@ async function aicampusDoMount() {
   aicampusRegisterSlideReveal(document.getElementById("reveal-root"), reveal);
   // MCP (get_user_focus): aktuelle Folie im Präsentationsmodus melden
   if (window.aicMcpWireReveal) aicMcpWireReveal(reveal, slidesEl);
+
+  // ?speaker=1 („Präsentieren"-Split-Button im Editor): Speaker-View direkt
+  // öffnen (dasselbe wie Taste S → Notes-Plugin). window.open ohne
+  // User-Gesture blockt der Popup-Blocker (die Navigation verbraucht sie)
+  // → dann den Ein-Klick-Fallback-Button in der Ecke zeigen.
+  // NICHT im Receiver-Iframe der Speaker-View selbst (dort ?receiver):
+  // ein Auto-Open dort würde über das benannte Fenster („reveal.js -
+  // Notes") das Speaker-Fenster selbst mit document.write überschreiben
+  // → weißes Fenster.
+  const _speakerParam = new URLSearchParams(window.location.search);
+  if (HAS_NOTES && !/receiver/i.test(window.location.search) && _speakerParam.get("speaker") === "1") {
+    // Vor dem Öffnen aus der URL entfernen: Das Notes-Plugin baut die
+    // Receiver-Iframe-URLs aus location.search — ein verbleibendes
+    // ?speaker=1 würde das Auto-Open dort erneut auslösen.
+    const _clean = new URL(window.location.href);
+    _clean.searchParams.delete("speaker");
+    history.replaceState(null, "", _clean.toString());
+    const _open = window.open;
+    let win = null;
+    window.open = function (...a) { win = _open.apply(window, a); return win; };
+    try { aicampusCurrentReveal.getPlugin("notes").open(); } catch (e) { win = null; }
+    window.open = _open;
+    if (!win) {
+      const fb = document.getElementById("speaker-fallback-btn");
+      if (fb) {
+        fb.style.display = "flex";
+        fb.addEventListener("click", () => {
+          try { if (aicampusCurrentReveal) aicampusCurrentReveal.getPlugin("notes").open(); } catch (e) {}
+          fb.style.display = "none";
+        }, { once: true });
+      }
+    }
+  }
 
   // Per-Slide-Transition: transition: fade|slide|zoom|none auf der ZIEL-Folie
   // gilt für den ganzen Wechsel (s. wirePerSlideTransitions in slides.js).
@@ -274,7 +1330,7 @@ async function aicampusDoMount() {
     toolbar.classList.toggle("visible", visible);
     if (shortcuts) shortcuts.classList.toggle("visible", visible);
   };
-  reveal.on("overviewshown", () => setOverviewUI(true));
+  reveal.on("overviewshown", () => { setOverviewUI(true); aicampusLaser?.leaveDrawing(); });
   reveal.on("overviewhidden", () => setOverviewUI(false));
 
   // PDF-Export: Reveal legt mit ?print-pdf das Druck-Layout an und feuert
@@ -295,11 +1351,14 @@ async function aicampusDoMount() {
     const margin = reveal.getConfig().margin ?? 0.04;
     const pageW = Math.floor(SLIDE_W * (1 + margin));
     const pageH = Math.floor(SLIDE_H * (1 + margin));
+    // Seitenhöhe wie Reveal (pdfPageHeightOffset, default -1): 1 px kürzer als die
+    // @page-Höhe, sonst erzeugen Rundungsfehler beim Drucken Leerseiten.
+    const pageOffset = reveal.getConfig().pdfPageHeightOffset ?? -1;
     const fixPdfLayout = () => {
       document.querySelectorAll(".pdf-page").forEach((p) => {
         const n = Math.max(1, Math.round((parseFloat(p.style.height) || pageH) / pageH));
         if (n > 1) return; // Mehr-Seiten-Folie: Reveal-Layout behalten
-        p.style.height = pageH + "px";
+        p.style.height = (pageH + pageOffset) + "px";
         const s = p.querySelector(":scope > section");
         if (!s) return;
         s.style.height = SLIDE_H + "px";
@@ -307,13 +1366,53 @@ async function aicampusDoMount() {
         s.style.left = Math.round((pageW - SLIDE_W) / 2) + "px";
       });
     };
-    let printed = false;
+    // Applet-Höhen abwarten: die Applets (eigene /media/-HTML) melden ihre
+    // Höhe erst ~1–4 s nach ihrem eigenen Load, und der Renderer setzt sie
+    // erst nach der Stabilisierungsphase (4× Heartbeat) an. Ohne Warten
+    // würde der PDF-Export die Default-Höhe erfassen (in Present korrekt,
+    // im PDF "falsch" klein/groß). Das Deck ist bis hierher verdeckt → die
+    // Wartezeit ist unsichtbar. Cap: hängende Applets dürfen den Export
+    // nicht blockieren (10 s > Stabilisierungs-Caps der Applets).
+    const waitAppletHeights = () => new Promise((resolve) => {
+      const own = [...document.querySelectorAll("iframe.aicampus-applet")]
+        .filter((f) => f.src.startsWith(location.origin + "/media/"));
+      if (!own.length) return resolve();
+      const t0 = Date.now();
+      const iv = setInterval(() => {
+        if (own.every((f) => f.__appletHApplied) || Date.now() - t0 > 10000) {
+          clearInterval(iv);
+          resolve();
+        }
+      }, 100);
+    });
+    let printStarted = false, printed = false;
     const doPrint = () => {
-      if (!printed) {
+      if (printStarted) return;
+      printStarted = true;
+      waitAppletHeights().then(async () => {
+        if (printed) return;
         printed = true;
         fixPdfLayout();
+        // Safety-Net: finales Refit mit den JETZT (nach dem Font-/Bild-Wait
+        // und fixPdfLayout) finalen Metriken. Sections sind exakt 960×540 →
+        // in-place, exakt das gedruckte Layout → Print-Skala = Präsen-Skala.
+        // (Beinhaltet auch den Wide-Code-Shrink → Print = Present.)
+        fitSlides(slidesEl, SLIDE_W, SLIDE_H);
+        // Deck erst HIER sichtbar machen (davor verdeckt, Lade-Meldung) →
+        // der erste PDF-Frame ist das fertige, gefitete Layout.
+        // Notizen (Stift + Whiteboard-Seiten hinten) nur auf Wunsch (?withnotes=1)
+        if (/[?&]withnotes=1/.test(window.location.search)) {
+          try {
+            await aicampusNotesPrint.apply({
+              courseId, deckId: DECK_ID, slidesEl, slideW: SLIDE_W, slideH: SLIDE_H,
+              board: BOARD_THEME, boardBg: LIVE_BOARD_BG, pageH: pageH + pageOffset,
+            });
+          } catch (e) { console.warn("[pdf] Notizen nicht gedruckt", e); }
+        }
+        document.getElementById("reveal-root").style.visibility = "";
+        document.getElementById("present-loading")?.remove();
         window.print();
-      }
+      });
     };
     reveal.on("pdf-ready", doPrint);
     setTimeout(doPrint, 800); // Fallback, falls das Event nicht ankommt
@@ -325,11 +1424,26 @@ async function aicampusMountDeck() {
   aicampusDeckMounting = true;
   try {
     await aicampusDoMount();
+  } catch (e) {
+    // Der Mount versteckt das Deck VOR dem Section-Build; ein Fehler
+    // dazwischen dürfe keine (verdeckte) Leerseite hinterlassen.
+    const shell = document.getElementById("present-shell");
+    const root = document.getElementById("reveal-root");
+    if (root) root.style.visibility = "";
+    if (shell) shell.innerHTML = '<div class="present-message">Fehler beim Laden des Slide-Decks.</div>';
+    console.error("Slide-Deck-Mount fehlgeschlagen:", e);
   } finally {
     aicampusDeckMounting = false;
   }
 }
 
+// ─── PDF-Export: Notizen optional mitdrucken ───────────────────────────────
+// Druck-Tab: lokale Plugin-Daten verwerfen (das Chalkboard-Plugin würde sonst
+// veraltete Whiteboards aus der sessionStorage selbst anhängen) — Notizen
+// kommen ausschließlich vom Server (slide-notes-print.js, ?withnotes=1).
+if (/print-pdf/.test(window.location.search)) {
+  try { sessionStorage.removeItem("aicampus-chalkboard-" + courseId + "-" + DECK_ID); } catch (e) { /* egal */ }
+}
 aicampusMountDeck();
 
 // ─── Live-Update (MCP): Deck extern bearbeitet → Remount auf der Folie ───
@@ -353,7 +1467,20 @@ aicampusWatchContent(courseId, async (data) => {
 (function () {
   const panel = document.getElementById("present-shortcuts");
   if (!panel) return;
-  panel.querySelectorAll("button").forEach((btn) => {
+  // Ein-/Ausklappen (Zustand bleibt im Browser erhalten)
+  const toggle = document.getElementById("present-shortcuts-toggle");
+  const setOpen = (open) => {
+    panel.classList.toggle("collapsed", !open);
+    toggle.setAttribute("aria-expanded", String(open));
+  };
+  setOpen(localStorage.getItem("aicampus-shortcuts-open") !== "0");
+  toggle.addEventListener("click", () => {
+    const open = panel.classList.contains("collapsed");
+    setOpen(open);
+    localStorage.setItem("aicampus-shortcuts-open", open ? "1" : "0");
+    toggle.blur();
+  });
+  panel.querySelectorAll(".present-shortcuts-list button").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (btn.dataset.action === "fullscreen") {
         // F-Zeile: Seiten-Vollbild (wie der ⛶-Button), damit die dunkle
@@ -384,6 +1511,86 @@ aicampusWatchContent(courseId, async (data) => {
       btn.blur();
     });
   });
+})();
+</script>
+{# Overview: durch das Deck scrollen (Mausrad/Touchpad) und per Touch-Drag ziehen —
+   statt „ein Slide pro Wisch“. Lesereihenfolge: Stapel von oben nach unten, danach der
+   nächste Stapel; gibt es in y-Richtung keinen Nachbarn, geht es in x-Richtung weiter. #}
+<script>
+(function () {
+  const ovr = () => (aicampusCurrentReveal && aicampusCurrentReveal.isOverview() ? aicampusCurrentReveal : null);
+  const onUi = (e) => e.target.closest && e.target.closest(".present-shortcuts, .present-toolbar");
+
+  // Ein Schritt: axis "x" (links/rechts) oder "y" (oben/unten), dir = ±1
+  function step(axis, dir) {
+    const r = ovr();
+    if (!r) return;
+    const rt = r.availableRoutes();
+    if (axis === "y" && (dir > 0 ? rt.down : rt.up)) return dir > 0 ? r.down() : r.up();
+    if (dir > 0 ? !rt.right : !rt.left) return;
+    if (axis === "x") return dir > 0 ? r.right() : r.left();
+    // y ohne Nachbar: erstes Slide des nächsten Stapels bzw. letztes des vorherigen
+    const i = r.getIndices().h + dir;
+    const col = r.getHorizontalSlides()[i];
+    r.slide(i, dir > 0 ? 0 : Math.max(0, col.querySelectorAll(":scope > section").length - 1));
+  }
+  const steps = (axis, n) => { for (let i = 0; i < Math.min(5, Math.abs(n)); i++) step(axis, Math.sign(n)); };
+
+  // ── Mausrad / Touchpad ─────────────────────────────────────────────
+  const WHEEL_STEP = 80;       // px Scrollweg je Slide (eine Mausrad-Raste ≈ 100)
+  let acc = { x: 0, y: 0 }, lastWheel = 0;
+  document.addEventListener("wheel", (e) => {
+    if (!ovr() || e.ctrlKey || onUi(e)) return;
+    e.preventDefault();
+    if (e.timeStamp - lastWheel > 250) acc = { x: 0, y: 0 };   // Pause → Rest verwerfen
+    lastWheel = e.timeStamp;
+    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    acc.x += e.deltaX * k;
+    acc.y += e.deltaY * k;
+    for (const ax of ["y", "x"]) {
+      const n = Math.trunc(acc[ax] / WHEEL_STEP);
+      if (n) { acc[ax] -= n * WHEEL_STEP; steps(ax, n); }
+    }
+  }, { passive: false });
+
+  // ── Touch-Drag ─────────────────────────────────────────────────────
+  // Abstand zweier Kacheln auf dem Bildschirm (Kachel + Rand) = Ziehweg je Slide
+  function pitch() {
+    const r = ovr(), { h, v } = r.getIndices();
+    const cur = r.getCurrentSlide().getBoundingClientRect();
+    let w = cur.width * 1.1, ht = cur.height * 1.1;
+    const hs = r.getHorizontalSlides(), nb = hs[h + 1] || hs[h - 1];
+    if (nb) w = Math.abs(nb.getBoundingClientRect().left - hs[h].getBoundingClientRect().left) || w;
+    const vs = [...hs[h].querySelectorAll(":scope > section")], nv = vs[v + 1] || vs[v - 1];
+    if (nv) ht = Math.abs(nv.getBoundingClientRect().top - vs[v].getBoundingClientRect().top) || ht;
+    return { w: Math.max(40, w), h: Math.max(40, ht) };
+  }
+  let t = null, noClick = false;
+  document.addEventListener("touchstart", (e) => {
+    t = null;
+    if (!ovr() || e.touches.length !== 1 || onUi(e)) return;
+    const p = e.touches[0];
+    t = { x: p.clientX, y: p.clientY, nx: 0, ny: 0, drag: false, pitch: pitch() };
+  }, { capture: true, passive: true });
+  document.addEventListener("touchmove", (e) => {
+    if (!t || !ovr()) return;
+    const p = e.touches[0], dx = p.clientX - t.x, dy = p.clientY - t.y;
+    if (!t.drag && Math.hypot(dx, dy) < 12) return;
+    t.drag = true;
+    e.preventDefault();
+    e.stopImmediatePropagation();     // Reveal's Ein-Slide-Swipe unterdrücken
+    // Finger nach links/oben = vorwärts; Schritte gemäß Gesamt-Ziehweg seit Berührungsbeginn
+    const nx = Math.trunc(-dx / t.pitch.w), ny = Math.trunc(-dy / t.pitch.h);
+    if (ny !== t.ny) { steps("y", ny - t.ny); t.ny = ny; }
+    if (nx !== t.nx) { steps("x", nx - t.nx); t.nx = nx; }
+  }, { capture: true, passive: false });
+  const endTouch = () => {
+    if (t && t.drag) { noClick = true; setTimeout(() => { noClick = false; }, 400); }   // Drag ≠ Klick auf eine Kachel
+    t = null;
+  };
+  document.addEventListener("touchend", endTouch, true);
+  document.addEventListener("touchcancel", endTouch, true);
+  document.addEventListener("click", (e) => { if (noClick) { e.stopPropagation(); e.preventDefault(); } }, true);
 })();
 </script>
 {% endblock %}

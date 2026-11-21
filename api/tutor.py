@@ -25,6 +25,8 @@ from sqlmodel import Session, SQLModel, delete, select
 
 from database.base import engine, get_session
 from database.models import (
+    Challenge,
+    ChallengeRead,
     ContentVersion,
     Course,
     CourseRole,
@@ -70,7 +72,7 @@ from services import upload_service
 from config import UPLOAD_MAX_FILE_BYTES
 from services.references_service import build_references_text
 from services.settings_resolver import get_effective_compute_config, get_effective_llm_config
-from services.task_filter import multi_keyword_matches
+from services.task_filter import multi_keyword_matches, parse_type_filter, task_matches_challenge
 from services.timeutil import deadline_from_local, deadline_iso, utc_iso
 from services.workspace_presets import (
     IMAGE_SELECTION_FIELDS,
@@ -407,6 +409,7 @@ async def get_task(
 
     if is_tutor:
         result["model_solution"] = task.model_solution
+        result["is_visible"] = task.is_visible
 
     return result
 
@@ -568,6 +571,140 @@ async def delete_task(
     notifications.push_content_updated(session, task_course_id, "task", task_id)
     sync_media_usages(session, task_course_id)
     return {"message": f"Aufgabe '{task_title}' in den Papierkorb gelegt."}
+
+
+# ═══════════════════════════════════════════════════════════════════
+# CHALLENGES (benannte Aufgaben-Filter, s. Challenge-Modell)
+# ═══════════════════════════════════════════════════════════════════
+
+def _validate_challenge_payload(
+    body: dict, session: Session, course_id: int, exclude_id: Optional[int] = None
+) -> dict:
+    """Name/filter_text/type_filter validieren → bereinigte Felder."""
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(400, "Challenge-Name darf nicht leer sein.")
+    if len(name) > 100:
+        raise HTTPException(400, "Challenge-Name zu lang (max. 100 Zeichen).")
+    dupes = session.exec(
+        select(Challenge)
+        .where(Challenge.course_id == course_id)  # type: ignore[arg-type]
+        .where(Challenge.name.collate("NOCASE") == name)  # type: ignore[union-attr]
+    ).all()
+    if any(c.id != exclude_id for c in dupes):
+        raise HTTPException(409, f"Challenge '{name}' existiert bereits in diesem Kurs.")
+    type_values = parse_type_filter(str(body.get("type_filter") or ""))
+    known = {tt.value for tt in TaskType}
+    unknown = [t for t in type_values if t not in known]
+    if unknown:
+        raise HTTPException(400, f"Unbekannter Aufgabentyp: {', '.join(unknown)}")
+    return {
+        "name": name,
+        "filter_text": str(body.get("filter_text") or "").strip(),
+        "type_filter": ",".join(type_values),
+    }
+
+
+def _visible_course_tasks(session: Session, course_id: int) -> list[Task]:
+    return list(session.exec(
+        select(Task)
+        .where(Task.course_id == course_id)  # type: ignore[arg-type]
+        .where(Task.is_visible == True)  # type: ignore[cmp-eql]
+        .order_by(Task.display_order.asc())  # type: ignore[attr-defined]
+    ).all())
+
+
+def _challenge_payload(ch: Challenge, all_tasks: list[Task]) -> dict:
+    matched_count = sum(
+        1 for t in all_tasks if task_matches_challenge(t, ch.filter_text, ch.type_filter)
+    )
+    return {
+        **ChallengeRead.model_validate(ch).model_dump(mode="json"),
+        "matched_count": matched_count,
+    }
+
+
+@router.get("/courses/{course_id}/challenges")
+def list_challenges(
+    course_id: int,
+    session: Session = Depends(get_session),
+    user_and_course: tuple[User, int] = Depends(require_course_access(CourseRole.PROF, CourseRole.TUTOR)),
+):
+    """Challenges des Kurses (mit Vorschau der matchenden Aufgaben)."""
+    _, _ = user_and_course
+    if not session.get(Course, course_id):
+        raise HTTPException(404, "Kurs nicht gefunden.")
+    challenges = session.exec(
+        select(Challenge)
+        .where(Challenge.course_id == course_id)  # type: ignore[arg-type]
+        .order_by(Challenge.name.collate("NOCASE"))  # type: ignore[union-attr]
+    ).all()
+    all_tasks = _visible_course_tasks(session, course_id)
+    return {"challenges": [_challenge_payload(c, all_tasks) for c in challenges]}
+
+
+@router.post("/courses/{course_id}/challenges")
+async def create_challenge(
+    course_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    user_and_course: tuple[User, int] = Depends(require_course_access(CourseRole.PROF, CourseRole.TUTOR)),
+):
+    """Challenge anlegen (benannter Aufgaben-Filter)."""
+    _, _ = user_and_course
+    if not session.get(Course, course_id):
+        raise HTTPException(404, "Kurs nicht gefunden.")
+    data = _validate_challenge_payload(await request.json(), session, course_id)
+    ch = Challenge(course_id=course_id, **data)
+    session.add(ch)
+    session.commit()
+    session.refresh(ch)
+    notifications.push_content_updated(session, course_id, "challenge", ch.id)
+    return {"message": "Challenge erstellt.", "challenge": _challenge_payload(ch, _visible_course_tasks(session, course_id))}
+
+
+@router.patch("/courses/{course_id}/challenges/{challenge_id}")
+async def update_challenge(
+    course_id: int,
+    challenge_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    user_and_course: tuple[User, int] = Depends(require_course_access(CourseRole.PROF, CourseRole.TUTOR)),
+):
+    """Challenge umbenennen/Filter ändern."""
+    _, _ = user_and_course
+    ch = session.get(Challenge, challenge_id)
+    if not ch or ch.course_id != course_id:
+        raise HTTPException(404, "Challenge nicht gefunden.")
+    data = _validate_challenge_payload(await request.json(), session, course_id, exclude_id=ch.id)
+    ch.name = data["name"]
+    ch.filter_text = data["filter_text"]
+    ch.type_filter = data["type_filter"]
+    ch.updated_at = datetime.now(timezone.utc)
+    session.add(ch)
+    session.commit()
+    session.refresh(ch)
+    notifications.push_content_updated(session, course_id, "challenge", ch.id)
+    return {"message": "Challenge aktualisiert.", "challenge": _challenge_payload(ch, _visible_course_tasks(session, course_id))}
+
+
+@router.delete("/courses/{course_id}/challenges/{challenge_id}")
+def delete_challenge(
+    course_id: int,
+    challenge_id: int,
+    session: Session = Depends(get_session),
+    user_and_course: tuple[User, int] = Depends(require_course_access(CourseRole.PROF, CourseRole.TUTOR)),
+):
+    """Challenge löschen (reine Konfiguration — hart, kein Papierkorb)."""
+    _, _ = user_and_course
+    ch = session.get(Challenge, challenge_id)
+    if not ch or ch.course_id != course_id:
+        raise HTTPException(404, "Challenge nicht gefunden.")
+    name = ch.name
+    session.delete(ch)
+    session.commit()
+    notifications.push_content_updated(session, course_id, "challenge", challenge_id)
+    return {"message": f"Challenge '{name}' gelöscht."}
 
 
 def _copy_workspace_content(session: Session, src: Task, dst: Task) -> None:
@@ -1029,6 +1166,8 @@ async def toggle_task_visibility(
     session.add(task)
     session.commit()
     session.refresh(task)
+    notifications.push_content_updated(session, task.course_id, "task", task.id,
+                                       origin_type="visibility")
     
     status_msg = "sichtbar" if task.is_visible else "versteckt"
     return {"message": f"Aufgabe ist jetzt {status_msg}.", "is_visible": task.is_visible}
@@ -1153,48 +1292,85 @@ def _overview_data(
     # Aufgaben-Filter
     if filter_text:
         tasks = [t for t in tasks if multi_keyword_matches(t.title, filter_text)]
-    if type_filter:
-        tasks = [t for t in tasks if t.task_type.value == type_filter]
+    type_values = parse_type_filter(type_filter)
+    if type_values:
+        tasks = [t for t in tasks if t.task_type.value in type_values]
 
-    # Scores berechnen
+    # Scores berechnen — batched (2 Queries statt einer pro Student/Aufgabe-Paar).
+    # Früher: N×M Submission-Queries + N×M Lazy-Load-Queries für feedback_list.
+    task_ids = [t.id for t in tasks]
+    student_ids = [m.user_id for m in memberships]
+
+    # Alle Einreichungen (nur nötige Spalten, keine solution-Texte) für die
+    # sichtbaren Aufgaben/Studenten in einer Query. Aufsteigend sortiert →
+    # das jeweils letzte Paar ist die neueste Einreichung (id als Tiebreak).
+    pair_solve: dict[tuple[int, int], float] = {}    # Summe solve_time je Paar
+    pair_latest: dict[tuple[int, int], int] = {}      # id der neuesten Einreichung je Paar
+    if task_ids and student_ids:
+        rows = session.execute(
+            select(
+                Submission.student_id,
+                Submission.task_id,
+                Submission.id,
+                Submission.submitted_at,
+                Submission.solve_time_seconds,
+            )
+            .where(Submission.task_id.in_(task_ids))  # type: ignore[attr-defined]
+            .where(Submission.student_id.in_(student_ids))  # type: ignore[attr-defined]
+            .order_by(Submission.submitted_at.asc(), Submission.id.asc())  # type: ignore[attr-defined]
+        ).all()
+        for _sid, _tid, _sub_id, _sub_at, _solve in rows:
+            key = (_sid, _tid)
+            pair_solve[key] = pair_solve.get(key, 0.0) + (_solve or 0.0)
+            pair_latest[key] = _sub_id  # aufsteigend → letztes gewinnt
+
+    # Feedback nur für die jeweils neuesten Einreichungen (1 Query).
+    fb_by_sub: dict[int, list[Feedback]] = {}
+    latest_ids = list(pair_latest.values())
+    if latest_ids:
+        for fb in session.exec(
+            select(Feedback)
+            .where(Feedback.submission_id.in_(latest_ids))  # type: ignore[attr-defined]
+        ).all():
+            fb_by_sub.setdefault(fb.submission_id, []).append(fb)
+
     scores = {}  # { student_id: { task_id: points } }
     has_override = {}  # { student_id: { task_id: bool } }
     has_submitted = {}  # { student_id: { task_id: bool } }
     has_feedback = {}  # { student_id: { task_id: bool } } — letzte Einreichung bereits bewertet
+    solve_time = {}  # { student_id: { task_id: seconds } } — Summe über alle Versuche
 
     for m in memberships:
-        scores[m.user_id] = {}
-        has_override[m.user_id] = {}
-        has_submitted[m.user_id] = {}
-        has_feedback[m.user_id] = {}
+        sid = m.user_id
+        scores[sid] = {}
+        has_override[sid] = {}
+        has_submitted[sid] = {}
+        has_feedback[sid] = {}
+        solve_time[sid] = {}
         for task in tasks:
-            subs = session.exec(
-                select(Submission)
-                .where(Submission.task_id == task.id)
-                .where(Submission.student_id == m.user_id)
-                .order_by(Submission.submitted_at.desc())  # type: ignore[attr-defined]
-            ).all()
+            key = (sid, task.id)
+            solve_time[sid][task.id] = float(pair_solve.get(key, 0.0))
 
             human_points = 0.0
             llm_points = 0.0
             override_exists = False
-            if subs:
-                latest_sub = subs[0]  # newest
-                has_submitted[m.user_id][task.id] = True
-                has_feedback[m.user_id][task.id] = bool(latest_sub.feedback_list)
-                for fb in latest_sub.feedback_list:
+            latest_id = pair_latest.get(key)
+            if latest_id is not None:
+                has_submitted[sid][task.id] = True
+                latest_fb = fb_by_sub.get(latest_id, [])
+                has_feedback[sid][task.id] = bool(latest_fb)
+                for fb in latest_fb:
                     if fb.source == FeedbackSource.HUMAN:
                         human_points = max(human_points, fb.points_earned)
                         override_exists = True
                     else:
                         llm_points = max(llm_points, fb.points_earned)
 
-            point_val = human_points if override_exists else llm_points
-            scores[m.user_id][task.id] = point_val
-            has_override[m.user_id][task.id] = override_exists
+            scores[sid][task.id] = human_points if override_exists else llm_points
+            has_override[sid][task.id] = override_exists
 
     max_total = sum(t.max_points for t in tasks)
-    return tasks, memberships, scores, has_override, has_submitted, has_feedback, max_total
+    return tasks, memberships, scores, has_override, has_submitted, has_feedback, max_total, solve_time
 
 
 @router.get("/courses/{course_id}/overview")
@@ -1212,15 +1388,23 @@ async def get_course_overview(
     type_filter = request.query_params.get("type_filter", "").strip()
     annotation_filter = request.query_params.get("annotation_filter", "").strip()
 
-    tasks, memberships, scores, has_override, has_submitted, has_feedback, max_total = _overview_data(
+    tasks, memberships, scores, has_override, has_submitted, has_feedback, max_total, solve_time = _overview_data(
         session, course_id, filter_text, type_filter, annotation_filter
     )
+
+    task_ids = [t.id for t in tasks]
+    student_ids = [m.user_id for m in memberships]
+
+    # User in einer Query laden (statt m.user → N+1 Lazy-Loads)
+    users = {u.id: u for u in session.exec(select(User).where(User.id.in_(student_ids))).all()} if student_ids else {}
 
     # Gesamtprozent pro Student
     student_list = []
     for m in memberships:
-        student = m.user
-        total = sum(scores[student.id].get(t.id, 0) for t in tasks)
+        student = users.get(m.user_id)
+        if student is None:
+            continue
+        total = sum(scores[m.user_id].get(t.id, 0) for t in tasks)
         student_list.append({
             "id": student.id,
             "username": student.username,
@@ -1228,6 +1412,16 @@ async def get_course_overview(
             "total_points": total,
             "annotation": m.annotation,
         })
+
+    # Anzahl Socratic-Hints pro Student/Aufgabe (alle Requests; leeres Dict = 0)
+    hint_counts = {sid: {} for sid in student_ids}
+    if task_ids and student_ids:
+        for he in session.exec(
+            select(HintExchange)
+            .where(HintExchange.task_id.in_(task_ids))  # type: ignore[attr-defined]
+            .where(HintExchange.student_id.in_(student_ids))  # type: ignore[attr-defined]
+        ).all():
+            hint_counts[he.student_id][he.task_id] = hint_counts[he.student_id].get(he.task_id, 0) + 1
 
     return {
         "tasks": [
@@ -1244,6 +1438,8 @@ async def get_course_overview(
         "has_override": has_override,
         "has_submitted": has_submitted,
         "has_feedback": has_feedback,
+        "solve_time": solve_time,
+        "hint_counts": hint_counts,
         "max_total": max_total,
     }
 
@@ -1286,7 +1482,7 @@ async def get_course_live_stats(
     type_filter = request.query_params.get("type_filter", "").strip()
     annotation_filter = request.query_params.get("annotation_filter", "").strip()
 
-    tasks, memberships, scores, _has_override, has_submitted, _has_feedback, max_total = _overview_data(
+    tasks, memberships, scores, _has_override, has_submitted, _has_feedback, max_total, _solve_time = _overview_data(
         session, course_id, filter_text, type_filter, annotation_filter
     )
 
@@ -1375,7 +1571,7 @@ async def get_course_live_mc_stats(
     except McValidationError as e:
         raise HTTPException(400, str(e))
 
-    _tasks, memberships, _scores, _has_override, _has_submitted, _has_feedback, _max_total = _overview_data(
+    _tasks, memberships, _scores, _has_override, _has_submitted, _has_feedback, _max_total, _solve_time = _overview_data(
         session, course_id, filter_text, type_filter, annotation_filter
     )
 
@@ -2008,11 +2204,11 @@ async def get_task_students(
         .where(UserCourse.course_id == course_id)
         .where(UserCourse.role_in_course == CourseRole.STUDENT)
     ).all()
-    students = [m.user for m in memberships]
 
     # Für jeden Student prüfen, ob Einreichungen existieren
     result = []
-    for student in students:
+    for m in memberships:
+        student = m.user
         subs = session.exec(
             select(Submission)
             .where(Submission.task_id == task_id)
@@ -2040,6 +2236,9 @@ async def get_task_students(
             "id": student.id,
             "name": student.name,
             "username": student.username,
+            # Annotations (Gruppe) der Membership — für den aus der
+            # Übersicht übernommenen Filter in der Bewertungsseite.
+            "annotation": m.annotation,
             "has_submissions": has_submissions,
             "latest_points": latest_points,
             "has_override": has_override,
@@ -2403,8 +2602,9 @@ async def export_excel(
     # Filter nach Suchbegriff
     if filter_text:
         tasks = [t for t in tasks if multi_keyword_matches(t.title, filter_text)]
-    if type_filter:
-        tasks = [t for t in tasks if t.task_type.value == type_filter]
+    type_values = parse_type_filter(type_filter)
+    if type_values:
+        tasks = [t for t in tasks if t.task_type.value in type_values]
 
     # Alle Studenten des Kurses
     memberships = session.exec(
@@ -2503,8 +2703,9 @@ async def generate_course_report(
 
     if filter_text:
         tasks = [t for t in tasks if multi_keyword_matches(t.title, filter_text)]
-    if type_filter:
-        tasks = [t for t in tasks if t.task_type.value == type_filter]
+    type_values = parse_type_filter(type_filter)
+    if type_values:
+        tasks = [t for t in tasks if t.task_type.value in type_values]
 
     if not tasks:
         raise HTTPException(400, "Keine Aufgaben gefunden. Passe den Filter an.")

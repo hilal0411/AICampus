@@ -71,6 +71,8 @@ ASPECT_LABELS: dict[str, str] = {
     "golden": "Goldener Schnitt",
 }
 DEFAULT_ASPECT = "16:9"
+BOARD_THEMES = ("whiteboard", "chalkboard")
+DEFAULT_BOARD = "whiteboard"
 
 # Logo: Ecke der Folie (Key) + Skalierung (1.0 = Default-Größe 2.6em).
 LOGO_POSITIONS = ("top-left", "top-right", "bottom-left", "bottom-right")
@@ -89,9 +91,13 @@ THEME_TEMPLATES: dict[str, dict] = {
 FONT_SCALE_MIN = 0.6
 FONT_SCALE_MAX = 1.5
 
-# Innenabstand der Folien (1.0 = Default 1.5em/2.5em).
+# Innenabstand der Folien (1.0 = Default 1.5em/2.5em/2.4em).
 PADDING_SCALE_MIN = 0.3
-PADDING_SCALE_MAX = 1.5
+PADDING_SCALE_MAX = 2.0
+
+# Fußzeilen-Schriftgröße (1.0 = Default 0.5em).
+FOOTER_SCALE_MIN = 0.5
+FOOTER_SCALE_MAX = 2.0
 
 
 class SlideError(ValueError):
@@ -583,6 +589,23 @@ def _clamp_padding_scale(value) -> float:
     return min(PADDING_SCALE_MAX, max(PADDING_SCALE_MIN, ps))
 
 
+def _clamp_footer_scale_lenient(value) -> float:
+    """Clamping für die Anzeige (unzulässige Werte → 1.0, kein Fehler)."""
+    try:
+        return min(FOOTER_SCALE_MAX, max(FOOTER_SCALE_MIN, float(value)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _clamp_footer_scale(value) -> float:
+    """Clamping für die Validierung (PUT); unzulässige Werte → SlideError."""
+    try:
+        fs = float(value)
+    except (TypeError, ValueError):
+        raise SlideError("'footer_scale' muss eine Zahl sein.")
+    return min(FOOTER_SCALE_MAX, max(FOOTER_SCALE_MIN, fs))
+
+
 def _clamp_logo_scale_lenient(value) -> float:
     """Clamping für die Anzeige (unzulässige Werte → 1.0, kein Fehler)."""
     try:
@@ -619,6 +642,7 @@ def resolve_theme(raw: Optional[dict]) -> dict:
         "font_scale": _clamp_font_scale_lenient(raw.get("font_scale", 1.0)),
         "padding_scale": _clamp_padding_scale_lenient(raw.get("padding_scale", 1.0)),
         "footer": bool(raw.get("footer", True)),
+        "footer_scale": _clamp_footer_scale_lenient(raw.get("footer_scale", 1.0)),
         "logo_media_id": raw.get("logo_media_id") or None,
         "logo_position": (
             raw.get("logo_position")
@@ -628,6 +652,7 @@ def resolve_theme(raw: Optional[dict]) -> dict:
         "logo_scale": _clamp_logo_scale_lenient(raw.get("logo_scale", 1.0)),
         "aspect_ratio": aspect,
         "aspect_value": ASPECT_RATIOS[aspect],
+        "board": raw.get("board") if raw.get("board") in BOARD_THEMES else DEFAULT_BOARD,
     }
 
 
@@ -642,10 +667,12 @@ def validate_theme(raw) -> dict:
         "font_scale": 1.0,
         "padding_scale": 1.0,
         "footer": True,
+        "footer_scale": 1.0,
         "logo_media_id": None,
         "logo_position": DEFAULT_LOGO_POSITION,
         "logo_scale": 1.0,
         "aspect_ratio": DEFAULT_ASPECT,
+        "board": DEFAULT_BOARD,
     }
 
     if "template" in raw and raw["template"] is not None:
@@ -674,6 +701,9 @@ def validate_theme(raw) -> dict:
     if "footer" in raw and raw["footer"] is not None:
         theme["footer"] = bool(raw["footer"])
 
+    if "footer_scale" in raw and raw["footer_scale"] is not None:
+        theme["footer_scale"] = _clamp_footer_scale(raw["footer_scale"])
+
     if "logo_media_id" in raw:
         value = raw["logo_media_id"]
         if value is None:
@@ -701,5 +731,11 @@ def validate_theme(raw) -> dict:
                 f"Unbekanntes Seitenverhältnis '{a}' (erlaubt: {', '.join(ASPECT_RATIOS)})."
             )
         theme["aspect_ratio"] = a
+
+    if "board" in raw and raw["board"] is not None:
+        b = str(raw["board"])
+        if b not in BOARD_THEMES:
+            raise SlideError(f"Unbekannte Tafel '{b}' (erlaubt: {', '.join(BOARD_THEMES)}).")
+        theme["board"] = b
 
     return theme

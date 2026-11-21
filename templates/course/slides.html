@@ -10,10 +10,14 @@
 
    Kachel-Vorschau: echte eingebettete Reveal-Präsentation pro Deck
    (durchklickbar); leere Decks zeigen einen Empty-State.
-   Performance: Das Mini-Deck startet nur mit den ersten
-   MINI_PREVIEW_SLIDES Folien — das volles Deck wird erst nachgerendert,
-   sobald der Nutzer blättert (Kurs-Übersicht mit vielen Decks soll
-   schnell laden; KaTeX/Markdown-Rendern aller Folien ist der Kostenblock).
+    Performance: Das Mini-Deck startet nur mit den ersten
+    MINI_PREVIEW_SLIDES Folien — das volles Deck wird erst nachgerendert,
+    solange der Nutzer blättert (Kurs-Übersicht mit vielen Decks soll
+    schnell laden; KaTeX/Markdown-Rendern aller Folien ist der Kostenblock).
+    Während des Nachladens deckt ein semitransparenter "Lade Slides…"-
+    Overlay die Vorschau ab: kein Blättern während des Upgrades (der
+    synchrone Swap-Block kann den Nutzer nicht beim Blättern erwischen)
+    und der Swap-Flash bleibt hinter dem Overlay versteckt.
    ───────────────────────────────────────────────────────────────────── #}
 
 {% block extra_head %}
@@ -27,6 +31,8 @@
 <style>:root { {{ slides_theme_css | safe }} }</style>
 <script src="{{ asset('vendor/reveal/reveal.js') }}"></script>
 <script src="{{ asset('js/slides.js') }}"></script>
+<script src="{{ asset('js/slide-notes-print.js') }}"></script>
+<script src="{{ asset('js/deck-access-menu.js') }}"></script>
 {% if is_tutor or is_admin %}
 <!-- SortableJS (MIT) — Drag-and-Drop Deck-Reihenfolge (nur Tutor/PROF) -->
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.3/Sortable.min.js"></script>
@@ -54,16 +60,20 @@
   {% endif %}
 </div>
 
-<!-- Kachel-Raster -->
-<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" id="deck-grid">
+<!-- Kachel-Raster (mobil wie Skript-Kapitel: Kacheln full-bleed ohne
+     Vertikalabstand — kein Grid, -mx-4 hebt das px-4 des Main-Containers
+     auf; ab sm: gewöhnliches Raster mit gap) -->
+<div class="sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:gap-4" id="deck-grid">
   {% for d in decks %}
-  <div class="group bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden hover:shadow-md transition"
+  <div class="group bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden hover:shadow-md transition -mx-4 border-x-0 border-t-0 rounded-none sm:mx-0 sm:border-t sm:border-x sm:rounded-xl"
        data-deck-id="{{ d.id }}">
     <div class="slides-preview-shell deck-preview" data-deck-preview="{{ d.id }}">
       <div class="reveal{% if slides_theme.template %} theme-{{ slides_theme.template }}{% endif %}{% if slides_has_logo %} slides-has-logo slides-logo-{{ slides_theme.logo_position }}{% endif %}">
         <div class="slides" id="deck-preview-slides-{{ d.id }}"></div>
       </div>
       <div class="deck-preview-empty">Deck wird geladen…</div>
+      <!-- Lade-Overlay: Mini→Voll-Upgrade (wireFullDeckUpgrade in JS) -->
+      <div class="deck-preview-loading hidden">Lade Slides…</div>
     </div>
     <div class="p-4">
       <div class="flex items-center justify-between gap-2">
@@ -96,16 +106,9 @@
         <a href="/courses/{{ course.id }}/slides/{{ d.id }}"
            class="text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 text-gray-600 hover:bg-gray-50 transition"
            title="Bearbeiten">✏️</a>
-        <button onclick="toggleDeckVisibility({{ d.id }}, {{ 'true' if d.is_visible else 'false' }})"
-                class="text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 transition inline-flex items-center justify-center p-1.5 rounded"
-                title="{% if d.is_visible %}Verstecken{% else %}Einblenden{% endif %}"
-                style="color: {% if d.is_visible %}#9ca3af{% else %}#d1d5db{% endif %};">
-          {% if d.is_visible %}
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-          {% else %}
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a16.54 16.54 0 0 1 4.1-5.79"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.55 18.55 0 0 1-2.06 3.28"></path><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-          {% endif %}
-        </button>
+        {# Zugriffsstufe (versteckt / sichtbar / sichtbar mit Notizen): static/js/deck-access-menu.js #}
+        <button type="button" data-deck-access data-course="{{ course.id }}" data-deck="{{ d.id }}" data-level="{{ d.access }}"
+                class="text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 transition inline-flex items-center justify-center hover:bg-gray-50"></button>
         {% endif %}
         {% if is_prof or is_admin %}
         <button onclick="deleteDeck({{ d.id }})"
@@ -118,9 +121,13 @@
   {% endfor %}
 
   {% if is_tutor or is_admin %}
-  <!-- Anlegen-Kachel -->
+  <!-- Anlegen-Kachel: mobil bewusst NICHT full-bleed (die abgerundeten
+       Ecken sollen Randabstand behalten) — volle Inhaltsbreite wie
+       vorher (w-full, da ein <button> sich als Block-Child sonst nach
+       dem Inhalt misst); mt-4 ersetzt den Raster-gap. Ab sm: Raster-Item,
+       w-full = exakt Track-Breite, gap-4 übernimmt. -->
   <button onclick="createDeck()"
-          class="deck-create-btn min-h-[260px] flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-gray-300 text-gray-400 hover:border-blue-400 hover:text-blue-500 transition">
+          class="deck-create-btn w-full mt-4 sm:mt-0 min-h-[260px] flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-gray-300 text-gray-400 hover:border-blue-400 hover:text-blue-500 transition">
     <span class="text-3xl">＋</span>
     <span class="text-sm font-medium">Neues Deck anlegen</span>
   </button>
@@ -150,14 +157,16 @@
   // Kachel-Vorschau startet als Mini-Deck (erste MINI_PREVIEW_SLIDES
   // Folien); das volles Deck wird erst nachgerendert, sobald der Nutzer
   // blättert. So bleibt die Kurs-Übersicht schnell: gerendert werden
-  // pro Deck initial 3 Folien statt ~20 (KaTeX-lastig).
+  // pro Deck initial 3 Folien statt ~20 (KaTeX-lastig). Während der
+  // Rest lädt, deckt ein semitransparenter "Lade Slides…"-Overlay die
+  // Vorschau (inkl. Controls) ab → kein Blättern während des Upgrades,
+  // der sync Swap-Block kann den Nutzer nicht beim Blättern erwischen,
+  // und der Swap-Flash bleibt hinter dem Overlay versteckt.
   const MINI_PREVIEW_SLIDES = 3;
 
   // Echte (eingebettete) Reveal-Instanz auf der Kachel: durchklickbar,
   // keine globalen Tastatur-Bindings (mehrere Instanzen pro Seite).
-  // totalSlides = FLACH gezählte Folien (inkl. Stack-Unterfolien), damit
-  // Zähler und Reveal's eigene getTotalSlides() übereinstimmen.
-  async function initPreviewReveal(shell, totalSlides) {
+  async function initPreviewReveal(shell) {
     let reveal = null;
     reveal = new Reveal(shell.querySelector(".reveal"), {
       embedded: true,
@@ -167,10 +176,13 @@
       progress: false,
       center: false,
       transition: "none",
-      // Zähler "n/gesamt" (flach, inkl. Stack-Unterfolien) — zeigt die echte
-      // Deck-Größe, auch im Mini-Zustand (sonst "1/3"). Guard für den Fall,
-      // dass Reveal die Funktion während des Konstruktors aufruft.
-      slideNumber: () => ((reveal && reveal.getSlidePastCount()) || 0) + 1 + "/" + totalSlides,
+      // Nur die aktuelle Folienzahl (konsistent mit Present/Editor-Preview,
+      // die per slideNumber: true ebenfalls nur "X" zeigen).
+      // MÜSSE ein ARRAY zurückgeben: Reveal 4 liest value[0]/value[1]/value[2]
+      // (formatSlideNumber) — ein String wie "10" würde value[0] = "1"
+      // liefern (nur die erste Ziffer sichtbar). Guard für den Fall, dass
+      // Reveal die Funktion während des Konstruktors aufruft.
+      slideNumber: () => [((reveal && reveal.getSlidePastCount()) || 0) + 1],
       hash: false,
       history: false,
       width: TILE_W,
@@ -192,7 +204,7 @@
     return reveal;
   }
 
-  async function mountPreviewDeck(shell, deckId, slidesToShow, totalSlides) {
+  async function mountPreviewDeck(shell, deckId, slidesToShow) {
     const slidesEl = shell.querySelector(".slides");
     slidesEl.innerHTML = "";
     if (FOOTER) slidesEl.setAttribute("data-footer", FOOTER);
@@ -200,15 +212,38 @@
       // Folien-Position (S-Nummern unlabeled Subfigure-Komplexe):
       slidesEl.appendChild(await buildSlideSection(slidesToShow[h], FOOTER, { deckId, h }));
     }
+    // Auto-Fit: Folienkörper auf die Folie skalieren (s. fitSlides in
+    // slides.js) — .reveal muss dabei LAYOUT haben: ohne has-slides ist
+    // sie display:none (slides.css) → clientHeight/scrollHeight = 0 →
+    // avail < 0 → jede Folie auf MIN-Skala (0.45) gefitet ("erste Folie
+    // sehr klein", erst nach Navigation/Refit korrigiert). visibility
+    // hidden behält das Layout (messbar) und blendet aus, bis die neue
+    // Instanz läuft (kein Flash der unlayouteten Sections).
+    const revealEl = shell.querySelector(".reveal");
+    revealEl.style.visibility = "hidden";
     shell.classList.add("has-slides");
-    return initPreviewReveal(shell, totalSlides);
+    fitSlides(slidesEl, TILE_W, TILE_H);
+    try {
+      return await initPreviewReveal(shell);
+    } finally {
+      revealEl.style.visibility = "";
+    }
   }
 
-  // Volles Deck nachladen: Restfolien asynchron rendern (Mini-Deck bleibt
-  // bedienbar), dann Synchron-Swap: Mini-Instanz destroyen (Reveal 4.6
-  // räumt DOM-Änderungen auf, Section-Elemente bleiben erhalten), Sections
-  // zusammenlegen, volles Deck in derselben .reveal neu initialisieren und
-  // zur Folie des Nutzers zurückkehren.
+  // Lade-Overlay der Kachel-Vorschau (.deck-preview-loading, z. B.
+  // während des Mini→Voll-Upgrades).
+  function setDeckLoading(shell, on) {
+    const el = shell && shell.querySelector(".deck-preview-loading");
+    if (el) el.classList.toggle("hidden", !on);
+  }
+
+  // Volles Deck nachladen: Restfolien asynchron rendern (währenddessen
+  // deckt das Lade-Overlay die Vorschau ab → kein Blättern, der sync
+  // Swap kann den Nutzer nicht beim Blättern erwischen), dann
+  // Synchron-Swap: Mini-Instanz destroyen (Reveal 4.6 räumt
+  // DOM-Änderungen auf, Section-Elemente bleiben erhalten), Sections
+  // zusammenlegen, volles Deck in derselben .reveal neu initialisieren
+  // und zur Folie des Nutzers zurückkehren.
   function wireFullDeckUpgrade(shell, deckId, slides, state) {
     let upgrading = false;
     let done = false;
@@ -223,14 +258,25 @@
     const startUpgrade = async () => {
       if (upgrading || done) return;
       upgrading = true;
+      setDeckLoading(shell, true); // kein Blättern bis der Swap steht
       let destroyed = false;
       try {
         const r = state.reveal;
         // 1) Fehlende Folien bauen — abgetrennt (kein Layout nötig für
-        //    Markdown/KaTeX), damit das Mini-Deck weiter blätterbar bleibt.
+        //    Markdown/KaTeX); das Lade-Overlay blockiert das Blättern.
+        //    yieldToMain() (Macrotask) VOR der ersten Folie (der geklickte
+        //    1→2-Wechsel muss erst malen) und ZWISCHEN jeder Folie: die
+        //    Ref-Map-Awaits in renderMarkdown sind nach dem Mini-Mount
+        //    gecacht → nur Microtasks, und Microtask-Ketten laufen
+        //    blockierend durch (kein Paint dazwischen) — ohne die
+        //    Macrotask-Yields wäre der ganze Rest-Build eine Sync-Strecke,
+        //    die auch den Rest der Seite (Scrolling, andere Kacheln)
+        //    einfriert, während der Overlay wartet.
+        await yieldToMain();
         const rest = [];
         for (let h = MINI_PREVIEW_SLIDES; h < slides.length; h++) {
           rest.push(await buildSlideSection(slides[h], FOOTER, { deckId, h }));
+          await yieldToMain();
         }
         // 2) Synchroner Swap (ab hier keine weitere await bis ready).
         // Ziel = weiter von beiden: aktuelle Mini-Position und das
@@ -249,7 +295,10 @@
         slidesEl.innerHTML = "";
         miniSections.forEach((el) => slidesEl.appendChild(el));
         rest.forEach((el) => slidesEl.appendChild(el));
-        const fullReveal = await initPreviewReveal(shell, countSlides(slides));
+        // Auto-Fit: die neu gebauten Restfolien (Mini-Folien sind bereits
+        // gefitet, gleicher W/H) — vor dem ersten Render der neuen Instanz.
+        fitSlides(slidesEl, TILE_W, TILE_H);
+        const fullReveal = await initPreviewReveal(shell);
         state.reveal = fullReveal;
         // slide() clampt; v ist unverändert (gleiche erste Slides).
         fullReveal.slide(posH, posV);
@@ -266,7 +315,9 @@
           }
         });
         done = true;
+        setDeckLoading(shell, false); // volles Deck steht
       } catch (e) {
+        setDeckLoading(shell, false); // Upgrade fehlgeschlagen → Mini bleibt
         upgrading = false; // Beim nächsten Blättern erneut versuchen
         requestedH = null; // Altes Ziel verwerfen (Mini-Vorschau wird neu gemountet)
         try {
@@ -274,7 +325,7 @@
           // sonst leben zwei Instanzen auf demselben Element.
           if (!destroyed) { try { state.reveal.destroy(); } catch (e2) {} }
           shell.querySelector(".reveal").style.visibility = "";
-          state.reveal = await mountPreviewDeck(shell, deckId, slides.slice(0, MINI_PREVIEW_SLIDES), countSlides(slides));
+          state.reveal = await mountPreviewDeck(shell, deckId, slides.slice(0, MINI_PREVIEW_SLIDES));
         } catch (e2) { /* Vorschau bleibt leer */ }
       }
     };
@@ -333,20 +384,22 @@
         .then((r) => (r.ok ? r.json() : null));
       if (!data) {
         emptyEl.textContent = "Fehler beim Laden";
+        setDeckLoading(shell, false); // Remount während Upgrade: Overlay weg
         return;
       }
       const slides = await parseSlides(data.content || "");
       if (slides.length === 0) {
         // Empty-State bleibt sichtbar (Platzhalter war "Deck wird geladen…").
         emptyEl.textContent = "Leeres Deck";
+        setDeckLoading(shell, false);
         return;
       }
       const isMini = !full && slides.length > MINI_PREVIEW_SLIDES;
       state.reveal = await mountPreviewDeck(
         shell, d.id,
-        isMini ? slides.slice(0, MINI_PREVIEW_SLIDES) : slides,
-        countSlides(slides)
+        isMini ? slides.slice(0, MINI_PREVIEW_SLIDES) : slides
       );
+      setDeckLoading(shell, false); // frische Vorschau ist bedienbar
       if (isMini) wireFullDeckUpgrade(shell, d.id, slides, state);
     } finally {
       state.mounting = false;
@@ -398,8 +451,25 @@
       return;
     }
     if (data.entity_type !== "slide_deck") return;
+    if (data.origin_type === "reorder") { slLiveReorderDecks(); return; }
     slLiveDeckUpdate(data.entity_id);
   });
+  // Decks per MCP umsortiert → Kacheln still umhängen (Reihenfolge vom Server),
+  // Refmap neu laden und Kacheln neu mounten (S-Nummern hängen an der Reihenfolge).
+  async function slLiveReorderDecks() {
+    const grid = document.getElementById("deck-grid");
+    const res = await fetch(`/api/courses/${courseId}/materials`, { credentials: "same-origin" });
+    if (!grid || !res.ok) return;
+    const anchor = grid.querySelector(".deck-create-btn");
+    const tiles = (await res.json())
+      .map((d) => grid.querySelector(`:scope > [data-deck-id="${d.id}"]`))
+      .filter(Boolean);
+    const cur = [...grid.querySelectorAll(":scope > [data-deck-id]")];
+    if (cur.every((t, i) => t === tiles[i])) return; // Reihenfolge unverändert
+    tiles.forEach((t) => grid.insertBefore(t, anchor));
+    await refreshCourseRefMap();
+    for (const deckId of deckStates.keys()) slRemountDeck(deckId, false);
+  }
 
   // ─── Deck-Verwaltung ────────────────────────────────────────────
 
@@ -424,25 +494,6 @@
       // ?new=1: „Fertig“ ohne Änderung verwirft das Deck wieder
       // (slides_edit.html) — es bleibt kein leeres Deck in der Liste.
       window.location.href = `/courses/${courseId}/slides/${data.material.id}?new=1`;
-    } catch (err) {
-      showToast("Fehler: " + err.message, "error");
-    }
-  };
-
-  window.toggleDeckVisibility = async function (deckId, visible) {
-    try {
-      const res = await fetch(`/api/courses/${courseId}/materials/${deckId}`, {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ is_visible: !visible }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data.detail || "Fehler.", "error");
-        return;
-      }
-      window.location.reload();
     } catch (err) {
       showToast("Fehler: " + err.message, "error");
     }
@@ -542,11 +593,13 @@
     font_scale: theme.font_scale,
     padding_scale: theme.padding_scale,
     footer: theme.footer,
+    footer_scale: theme.footer_scale,
     logo_media_id: theme.logo_media_id,
     logo_position: theme.logo_position,
     logo_scale: theme.logo_scale,
     aspect_ratio: theme.aspect_ratio,
     aspect_value: theme.aspect_value,
+    board: theme.board,
   };
   let previewReveal = null;
   let previewAspect = null;
@@ -571,8 +624,16 @@
       const val = document.getElementById("tm-padding-scale-val");
       if (val) val.textContent = String(parseFloat(themeState.padding_scale)) + "×";
     }
+    const footerScale = document.getElementById("tm-footer-scale");
+    if (footerScale) {
+      footerScale.value = themeState.footer_scale;
+      const val = document.getElementById("tm-footer-scale-val");
+      if (val) val.textContent = String(parseFloat(themeState.footer_scale)) + "×";
+    }
     const aspect = document.getElementById("tm-aspect");
     if (aspect) aspect.value = themeState.aspect_ratio;
+    const board = document.getElementById("tm-board");
+    if (board) board.value = themeState.board;
     const footer = document.getElementById("tm-footer");
     if (footer) footer.checked = !!themeState.footer;
     const logo = document.getElementById("tm-logo");
@@ -604,6 +665,7 @@
     el.style.setProperty("--slides-text", themeState.colors.text);
     el.style.setProperty("--slides-font-scale", themeState.font_scale);
     el.style.setProperty("--slides-padding-scale", String(themeState.padding_scale));
+    el.style.setProperty("--slides-footer-scale", String(themeState.footer_scale));
     el.style.setProperty("--slides-aspect", String(themeState.aspect_value));
     el.style.setProperty("--slides-logo-scale", String(themeState.logo_scale));
     // Live-Logo-Vorschau: die Auswahl wird auf der Vorschau selbst
@@ -641,6 +703,8 @@
         "# Beispiel-Folie\n\nEin Absatz mit **fett** und $E = mc^2$.\n\n- Punkt eins\n- Punkt zwei"
       ))[0];
       slidesEl.appendChild(await buildSlideSection(slide, null));
+      // Auto-Fit: Folienkörper auf die Folie skalieren (s. fitSlides in slides.js)
+      fitSlides(slidesEl, W, H);
       previewReveal = new Reveal(root, {
         embedded: true,
         keyboard: false,
@@ -673,6 +737,9 @@
     } else {
       slidesEl.removeAttribute("data-footer");
     }
+    // Auto-Fit: Schrift-/Abstand-Änderung (Slider) wirken live per
+    // CSS-Variable ohne Rebuild → die Beispiel-Folie neu fiten.
+    fitSlides(slidesEl, 960, Math.round(960 / themeState.aspect_value));
   }
 
   window.openThemeModal = async function () {
@@ -681,8 +748,17 @@
     await applyPreview();
   };
 
-  window.closeThemeModal = function () {
+  // Auto-Save: jede Änderung im Dialog wird (entprellt) gespeichert; die Seite
+  // (Kacheln etc.) lädt beim Schließen neu, wenn etwas gespeichert wurde.
+  let saveTimer = 0, saved = false;
+  window.closeThemeModal = async function () {
+    if (saveTimer) await saveTheme();
     document.getElementById("theme-modal").classList.add("hidden");
+    if (saved) window.location.reload();
+  };
+
+  window.setBoard = function (value) {
+    themeState.board = value;
   };
 
   window.pickTemplate = async function (name) {
@@ -748,17 +824,28 @@
     await applyPreview();
   };
 
-  window.saveTheme = async function () {
+  window.setFooterScale = async function (value) {
+    themeState.footer_scale = parseFloat(value);
+    const val = document.getElementById("tm-footer-scale-val");
+    if (val) val.textContent = String(parseFloat(value)) + "×";
+    await applyPreview();
+  };
+
+  async function saveTheme() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
     const payload = {
       template: themeState.template,
       colors: themeState.colors,
       font_scale: themeState.font_scale,
       padding_scale: themeState.padding_scale,
       footer: themeState.footer,
+      footer_scale: themeState.footer_scale,
       logo_media_id: themeState.logo_media_id,
       logo_position: themeState.logo_position,
       logo_scale: themeState.logo_scale,
       aspect_ratio: themeState.aspect_ratio,
+      board: themeState.board,
     };
     try {
       const res = await fetch(`/api/courses/${courseId}/slides-theme`, {
@@ -772,12 +859,19 @@
         showToast(data.detail || "Fehler beim Speichern.", "error");
         return;
       }
-      closeThemeModal();
-      window.location.reload();
+      saved = true;
     } catch (err) {
       showToast("Fehler: " + err.message, "error");
     }
-  };
+  }
+
+  // Änderungen im Dialog (Handler laufen vorher und setzen themeState) → speichern
+  // (Dialog-HTML steht erst nach diesem Script → Delegation am document)
+  const queueSave = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveTheme, 500); };
+  const inModal = (e) => e.target.closest?.("#theme-modal");
+  document.addEventListener("input", (e) => { if (inModal(e)) queueSave(); });
+  document.addEventListener("change", (e) => { if (inModal(e)) queueSave(); });
+  document.addEventListener("click", (e) => { if (e.target.closest?.("#theme-modal [data-tmpl]")) queueSave(); });
 
   // Logo-Auswahl (nur PROF/Admin: Medien-API ist PROF-only —
   // ungebremst wäre es für Tutor/Student ein 403)
@@ -804,8 +898,10 @@
 {% if is_tutor or is_admin %}
 
 <!-- ═══ Design-Modal (Folien-Theme pro Kurs) ═══ -->
-<div id="theme-modal" class="hidden fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl mx-4 max-h-[90vh] overflow-y-auto p-6">
+<div id="theme-modal" class="hidden fixed inset-0 bg-black/40 flex items-center justify-center z-50"
+     onclick="if (event.target === this) closeThemeModal()">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl mx-4 overflow-hidden py-4">
+   <div class="max-h-[calc(90vh-2rem)] overflow-y-auto px-6 py-2">
     <div class="flex items-center justify-between mb-4">
       <h2 class="text-xl font-bold text-gray-800">🎨 Folien-Design</h2>
       <button onclick="closeThemeModal()" class="text-gray-400 hover:text-gray-600 text-lg">✕</button>
@@ -850,8 +946,9 @@
 
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1">Innenabstand: <span id="tm-padding-scale-val"></span></label>
-          <input type="range" id="tm-padding-scale" min="0.3" max="1.5" step="0.05"
+          <input type="range" id="tm-padding-scale" min="0.3" max="2" step="0.05"
                  value="{{ slides_theme.padding_scale }}" oninput="setPaddingScale(this.value)" class="w-full">
+          <p class="text-xs text-gray-400 mt-1">Skaliert alle Seitenränder (unten ist der Default größer — für Fußzeile/Logo).</p>
         </div>
 
         <div>
@@ -865,11 +962,26 @@
           <p class="text-xs text-gray-400 mt-1">Gilt für Präsentation, Vorschau und PDF.</p>
         </div>
 
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Tafel (Taste W)</label>
+          <select id="tm-board" onchange="setBoard(this.value)"
+                  class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            <option value="whiteboard">Whiteboard</option>
+            <option value="chalkboard">Blackboard (Kreide)</option>
+          </select>
+        </div>
+
         <label class="flex items-center gap-2 text-sm text-gray-700">
           <input type="checkbox" id="tm-footer" {% if slides_theme.footer %}checked{% endif %}
                  onchange="setFooter(this.checked)" class="rounded">
-          Fußzeile „Kurs — Semester“
+          Fußzeile „Kurs — Kurzbeschreibung“
         </label>
+
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Fußzeilen-Größe: <span id="tm-footer-scale-val"></span></label>
+          <input type="range" id="tm-footer-scale" min="0.5" max="2" step="0.05"
+                 value="{{ slides_theme.footer_scale }}" oninput="setFooterScale(this.value)" class="w-full">
+        </div>
 
         {% if is_prof or is_admin %}
         <div>
@@ -900,8 +1012,8 @@
         {% endif %}
       </div>
 
-      <!-- Live-Vorschau -->
-      <div>
+      <!-- Live-Vorschau (breite Ansicht: oben angeheftet) -->
+      <div class="md:sticky md:top-0 md:self-start">
         <label class="block text-sm font-medium text-gray-700 mb-2">Vorschau (Beispiel-Folie)</label>
         <div id="theme-preview" class="slides-preview-shell border border-gray-200">
           <div class="reveal" id="theme-preview-reveal">
@@ -910,17 +1022,12 @@
         </div>
         <p class="text-xs text-gray-400 mt-2">
           Die Vorschau zeigt eine Beispiel-Folie. Kacheln und Präsentationen
-          verwenden dieses Design sofort nach dem Speichern.
+          verwenden dieses Design; Änderungen werden automatisch gespeichert.
         </p>
       </div>
     </div>
 
-    <div class="flex justify-end gap-3 mt-6">
-      <button onclick="closeThemeModal()"
-              class="px-4 py-2 text-sm text-gray-600 hover:text-gray-800 transition">Abbrechen</button>
-      <button onclick="saveTheme()"
-              class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 transition font-semibold">Speichern</button>
-    </div>
+   </div>
   </div>
 </div>
 

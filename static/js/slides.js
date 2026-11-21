@@ -31,6 +31,14 @@
  *                            (Ratio = --slides-aspect des Themes.)
  *                            — nicht mehr in Verwendung (Kacheln und
  *                            Design-Vorschau nutzen echte Reveal-Instanzen).
+ * - fitSlides(slidesEl, W, H) / fitSlideSection / aicampusRefitSlideOf →
+ *                            Auto-Fit: Folienkörper (alles nach der ersten
+ *                            Überschrift) wird per --slides-body-scale auf
+ *                            die Folie herunterskaliert. Pro Folie ein
+ *                            Fit-Cache (Geometrie + CSS-Modus + Font-Epoche)
+ *                            → gleichbleibende Folien kosten bei Refit-
+ *                            Pässen 0 bzw. 1 Layout (Details: Kommentar im
+ *                            Hauptteil).
  * - buildSlideSection(slide, footerText, slidePos) → <section> für Reveal
  *                            (Inhalt + Sprechernotiz als <aside class="notes");
  *                            slidePos = { deckId, h } (Folien-Block-Index) →
@@ -232,17 +240,31 @@ function _collectCitedKeys(content) {
   return keys;
 }
 
-async function parseSlides(content) {
+async function parseSlides(content, slideUids) {
   if (!content || !content.trim()) return [];
   // Manuell geschriebene Quellen-Folien (altes Import-Prompt-Format,
   // "class: quellen") verwerfen — die auto-Quellen-Folie unten ersetzt sie
   // (sonst würden beide erscheinen).
-  let slides = _splitSlideBlocks(content)
-    .map((segs, i) =>
-      segs.length === 1
+  // Live-Notizen: slideUids = vom Server gelieferte uids je Blatt-Folie (in
+  // Block-/Segment-Reihenfolge, VOR dem Verwerfen alter Quellen-Folien).
+  // Längen-Mismatch → keine uids (Notizen für dieses Deck aus).
+  const blocks = _splitSlideBlocks(content);
+  const leafTotal = blocks.reduce((n, segs) => n + segs.length, 0);
+  const uids = Array.isArray(slideUids) && slideUids.length === leafTotal ? slideUids : null;
+  if (slideUids && !uids) console.warn("[slides] slide_uids passen nicht zum Deck — Live-Notizen deaktiviert.");
+  let leaf = 0;
+  let slides = blocks
+    .map((segs, i) => {
+      const s = segs.length === 1
         ? _parseSlideBlock(segs[0], i + 1)
-        : _parseStackBlock(segs, i + 1)
-    )
+        : _parseStackBlock(segs, i + 1);
+      if (uids) {
+        if (segs.length === 1) s.uid = uids[leaf];
+        else s.children.forEach((c, j) => { c.uid = uids[leaf + j]; });
+      }
+      leaf += segs.length;
+      return s;
+    })
     .map((s) => {
       if (!s.children.length || s.css_class === "quellen") return s;
       const kept = s.children.filter((c) => c.css_class !== "quellen");
@@ -265,6 +287,7 @@ async function parseSlides(content) {
       layout: "topleft",
       transition: null,
       css_class: "quellen",
+      uid: uids ? "auto-sources" : undefined,
       notes: null,
       background: null,
       columns: ["# Quellen\n\n" + citedKeys.map((k) => "- @bibentry:" + k).join("\n")],
@@ -272,6 +295,28 @@ async function parseSlides(content) {
     });
   }
   return slides;
+}
+
+/** Inhalts-Signatur einer Folie für den inkrementellen Rebuild (Editor-
+ *  Preview): alles, was ins Rendering einfließt. h ist TEIL der Signatur —
+ *  positionsabhängige Nummerierung (unlabeled Figures, S-Nummern,
+ *  Cross-Slide-Links) ändert sich, wenn Folien dazwischen eingeffügt/
+ *  entfernt werden; ein Hit gilt also nur für unveränderte Position. */
+function slideSignature(slide, h) {
+  const parts = [
+    h,
+    slide.layout,
+    slide.transition || "",
+    slide.css_class || "",
+    slide.notes || "",
+    slide.background ? slide.background.src + "|" + slide.background.alt + "|" + slide.background.zoom : "",
+  ];
+  if (slide.children && slide.children.length) {
+    for (const c of slide.children) parts.push(slideSignature(c, h));
+  } else {
+    parts.push((slide.columns || []).join("\n"));
+  }
+  return parts.join("\u0000");
 }
 
 // ─── Zitations-Links → auto-Quellen-Folie ─────────────────────────────────
@@ -350,21 +395,396 @@ async function renderSlideInto(slide, container, slidePos) {
   // Subfigure-Komplexe aus der slides-refmap).
   const md = slide.columns[0] || "";
   if (md) await renderMarkdown(md, container, { slideMode: true, slidePos: slidePos ? { ...slidePos, p: 0 } : null });
-  if (md && slide.layout === "default") {
-    // layout "default": Folienkörper (alles NACH der ersten Überschrift)
-    // im verbleibenden Folienraum vertikal zentrieren — dazu in einen
-    // Flex-Container hüllen (.aicampus-slide-body, s. slides.css). Ohne
-    // Überschrift bzw. ohne weiteren Inhalt bleibt es beim
-    // topleft-Verhalten (Inhalt von oben, nichts zu zentrieren).
+  if (md) {
+    // Folienkörper in einen Flex-Container hüllen (.aicampus-slide-body,
+    // s. slides.css): layout "default" zentriert ihn im verbleibenden
+    // Folienraum, und der Auto-Fit (fitSlideSection unten) skaliert ihn
+    // per --slides-body-scale auf die Folie — für ALLE Layouts (center
+    // bleibt zentriert, der zentrierte Block wird nur ggf. kleiner).
+    // Normalfall: alles NACH der ersten Überschrift (der Titel bleibt in
+    // voller Größe). Ohne führende Überschrift: der GANZE Inhalt ist der
+    // Körper (kein Titel zu erhalten) → Auto-Fit greift auch dort.
+    // Nur eine Überschrift ohne weiteren Inhalt: nichts zu skalieren.
     const mp = container.querySelector(".markdown-preview");
     const first = mp && mp.children[0];
-    if (mp && first && /^H[1-6]$/.test(first.tagName) && mp.children.length > 1) {
-      const body = document.createElement("div");
-      body.className = "aicampus-slide-body";
-      while (mp.children.length > 1) body.appendChild(mp.children[1]);
-      mp.appendChild(body);
+    if (mp && first) {
+      const isHeading = /^H[1-6]$/.test(first.tagName);
+      if (isHeading && mp.children.length > 1) {
+        const body = document.createElement("div");
+        body.className = "aicampus-slide-body";
+        while (mp.children.length > 1) body.appendChild(mp.children[1]);
+        mp.appendChild(body);
+      } else if (!isHeading) {
+        const body = document.createElement("div");
+        body.className = "aicampus-slide-body";
+        while (mp.children.length > 0) body.appendChild(mp.children[0]);
+        mp.appendChild(body);
+      }
     }
   }
+}
+
+/* ─── Auto-Fit: Folienkörper (alles nach der ersten Überschrift) skaliert
+ *  automatisch auf die Folie — der Titel bleibt in voller Größe.
+ *
+ *  Skalierung über die Body-Fontsize (--slides-body-scale): Alle Typografie
+ *  und Medien-Caps im Körper sind em-basiert → skalieren mit, und die
+ *  Layout-Höhe schrumpft WIRKLICH (transform: scale() würde sie nicht
+ *  ändern → Reveal's setupPDF blätterte die Folie auf mehrere PDF-Seiten).
+ *
+ *  Die Skala wird NICHT einmalig aus der Scale-1-Messung berechnet — das
+ *  Skalieren ändert Zeilenumbrüche (Stufenfunktion, SUPERlinear: kleinere
+ *  Schrift packt mehr Zeichen pro Zeile → weniger Zeilen → die Höhe fällt
+ *  schneller als linear). Lineare Korrektur (s·avail/h) würde deshalb
+ *  deutlich unter dem Optimum landen (Text unnötig klein). Stattdessen:
+ *  Grobsuche nach einer passenden Obergrenze (×0.8-Schritte), dann
+ *  Bisektion gegen die größte passende Skala. Die angelegte Skala wurde
+ *  immer tatsächlich gemessen als passend (oder MIN-Clamp als Letztausgang
+ *  → Fallback: On-Screen safe-center, PDF fließt über, s. slides.css).
+ *
+ *  Der ganze Loop ist synchrones DOM (Inline-Style + scrollHeight-Read =
+ *  gezwungenes Layout) → der Browser malt erst nach dem JS-Task: Der
+ *  Nutzer sieht nur den finalen, gefitteten Zustand (kein Settle/Pop).
+ *  Nicht-aktive Folien sind display:none (Reveal) → unmaßbar an Ort und
+ *  Stelle: Die Messung läuft in einer temporären Offscreen-Box am selben
+ *  Element (visibility:hidden behält das Layout → messbar, wird nicht
+ *  gemalt; die !important-Inline-Styles schlagen Reveal's CSS).
+ */
+// Dichte Folien (großes Applet + mehrzeiliger Titel + viele Formeln)
+// brauchen deutlich kleinere Skalen, um überhaupt zu passen — Letztausgang,
+// bevor der Inhalt über die Folie ragt.
+const SLIDE_FIT_MIN = 0.45;
+// Bisektions-Schritte zwischen „zu groß" und „passt". Das Bracket kommt
+// aus der 2-Punkte-Schätzung (deutlich enger als die alte Grobsuche ab 1.0)
+// → 4 Schritte reichen für ~1–2% Skala-Genauigkeit. Jeder Schritt = 1
+// gezwungenes Layout einer 960×540-Box.
+const SLIDE_FIT_BISECT = 4;
+// Zweiter Messpunkt der 2-Punkte-Höhenschätzung (s. fitSlideSection).
+const SLIDE_FIT_S2 = 0.6;
+
+// Fit-Epochen: ein Font-Load-Batch (loadingdone) ändert die Glyphen-Metriken
+// → alle gemessenen Inhaltshöhen sind potenziell veraltet. Der Fit-Cache
+// (pro Section-Element, s. u.) ist u. a. auf diese Epoche keyen; Image-Load
+// und Applet-Höhen invalidieren dagegen nur die betroffene Folie.
+let slideFitFontEpoch = 0;
+
+/** Fit-Cache einer Folie invalidieren — bei asynchronen Inhalts-/Höhen-
+ *  änderungen, die der Cache nicht kennt (Image-Load, Applet-Höhen-
+ *  Message). Das nächste fitSlideSection macht dann einen vollen Fit. */
+function aicampusInvalidateSlideFit(el) {
+  const section = el && el.closest ? el.closest("section") : null;
+  if (section) delete section.__aicampusFit;
+}
+
+function _slideFitAvailable(section, title) {
+  const cs = getComputedStyle(section);
+  let avail = section.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  if (title) {
+    const tcs = getComputedStyle(title);
+    avail -= title.offsetHeight + parseFloat(tcs.marginTop) + parseFloat(tcs.marginBottom);
+  }
+  return avail;
+}
+
+/** Code-Blöcke in der Folie, deren längste Zeile breiter als die Box ist,
+ *  per Fontgröße verkleinern — bis die Zeile ohne X-Scroll/Clip passt.
+ *  Gilt für PRESENT und PRINT identisch: so bleibt die Code-Ansicht in
+ *  beiden Modi pixelgleich (Chalkboard-Notationen aus der Präsentation
+ *  übertragen 1:1 in den Print) und die Presentation verliert den
+ *  horizontalen Scroll bei überbreitem Code.
+ *
+ *  Die Fontgröße wird in PX gesetzt (absolut): der Y-Fit
+ *  (--slides-body-scale) skaliert em-Größen, px bleibt davon unberührt →
+ *  ein danach wachsende Y-Skala erzeugt keinen erneuten Überlauf.
+ *
+ *  Messen: der Text steht im <code>-Kind, das display:block ist (hljs) —
+ *  der Überlauf taucht NUR in code.scrollWidth auf (pre.scrollWidth bleibt
+ *  clientWidth). → Die Breite am blockigen code messen.
+ *
+ *  Rückgabe: true, wenn etwas geshrinkt wurde (→ Aufrufer fitet die Y-Skala
+ *  neu, die Box ist kürzer geworden). */
+function _shrinkWideCodeIn(section) {
+  let shrank = false;
+  section.querySelectorAll("pre").forEach((pre) => {
+    // Immer vom URSPRÜNGLICHEN CSS-Font neu berechnen (idempotent): ein
+    // vorheriger Shrink (ggf. mit Fallback-Font, bevor der KaTeX-Webfont im
+    // Layout aktiv war — die Fallback-Glyphen sind ~2× breiter) wäre sonst
+    // eine Einweg-Entscheidung, die den Code im Endfont zu klein lässt.
+    pre.style.removeProperty("font-size");
+    const code = pre.querySelector("code");
+    const el = code && getComputedStyle(code).display === "block" ? code : pre;
+    if (el.clientWidth <= 0 || el.scrollWidth <= el.clientWidth + 1) return;
+    const fs = parseFloat(getComputedStyle(pre).fontSize) * (el.clientWidth / el.scrollWidth);
+    pre.style.setProperty("font-size", fs.toFixed(2) + "px", "important");
+    shrank = true;
+  });
+  return shrank;
+}
+
+/** Gibt es in der Folie Code, dessen längste Zeile breiter als die Box ist?
+ *  (Billige X-Check für den Fit-Cache-Fast-Path — pro <pre> ein gezwungenes
+ *  Layout, nur Folien mit Code sind betroffen.) */
+function _hasWideCodeIn(section) {
+  for (const pre of section.querySelectorAll("pre")) {
+    const code = pre.querySelector("code");
+    const el = code && getComputedStyle(code).display === "block" ? code : pre;
+    if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) return true;
+  }
+  return false;
+}
+
+/** Auto-Fit für EINE Folie: --slides-body-scale so setzen, dass der
+ *  Folienkörper (inkl. aller versteckter Fragments — die bleiben im
+ *  Layout) in den Folienraum unterhalb des Titels passt. Synchron.
+ *
+ *  Fit-Cache (section.__aicampusFit): der Fit ist teuer (mehrere
+ *  erzwungene Layouts), und das Mount-Prozedere fitet ein Deck mehrfach
+ *  (Present: initial + nach Font-Batches; Print: bei Class-Set +
+ *  doPrint). Solange sich nichts geändert hat — Geometrie (W/H UND avail:
+ *  im Print wandern die Sections vor setupPDF noch in die .pdf-page-Box,
+ *  deren Padding avail ändert → Cache-Hit wäre eine zu große Skala),
+ *  CSS-Modus (Print-CSS ändert alle Code-Höhen) und Font-Epoche — ist das
+ *  Ergebnis gültig → Cache-Hit = 0 Layouts. Nur Font-Batches (Epoche-Bump)
+ *  erfordern mehr als nichts: eine einzelne Messung bei der alten Skala —
+ *  passt sie noch (und kein Code wurde durch neue Fonts breiter) → Skala
+ *  behalten (font-swap verschiebt Höhen nur um paar px; re-bisektieren
+ *  wäre sichtbar nichts wert). Alles andere = voller Fit.
+ *
+ *  Voller Fit, pro Runde: überbreite Code-Boxen shrinken (immer NEU vom
+ *  ursprünglichen CSS-Font — idempotent, s. _shrinkWideCodeIn), dann Y-Fit
+ *  — der Shrink macht den Körper kürzer (die Skala darf wachsen) und eine
+ *  wachsende Skala kann bei em-Code neuen Breiten-Überlauf erzeugen
+ *  (nächste Runde fängt ihn). Max. 3 Runden.
+ *
+ *  Y-Fit: 2-Punkte-Linien-Schätzung (Höhen bei Skala 1 und 0.6) liefert
+ *  ein enges Bracket um das Optimum — enger als die alte ×0.8-Grobsuche
+ *  ab 1.0, die auf dichten Folien 4+ Messungen brauchte. Die Höhe ist
+ *  nur durch Text-Umbruch leicht superlinear → die Schätzung ist
+ *  konservativ (liegt unter dem Optimum); die Bisektion im Bracket findet
+ *  das echte Maximum. Extrem dichte Folien (selbst 0.6 passt nicht)
+ *  fallen auf die alte Grobsuche ab. */
+function fitSlideSection(section, W, H) {
+  const mp = section.querySelector(":scope > .markdown-preview");
+  const body = mp && mp.querySelector(":scope > .aicampus-slide-body");
+  if (!body) {
+    section.style.removeProperty("--slides-body-scale");
+    return;
+  }
+  // Erstes Kind IST der Body (Slide ohne führende Überschrift: ganzer
+  // Inhalt skaliert, s. renderSlideInto) → kein Titel, der Platz
+  // behält.
+  const title = mp.children[0] === body ? null : mp.children[0];
+  const prevStyle = section.getAttribute("style");
+  // Refit einer bereits layouteten Folie (sichtbar oder im viewDistance):
+  // AM ORT messen — die Folie hat dort exakt W×H (height:100% des
+  // Reveal-Canvases). Die Offscreen-Box würde die Folie kurz ausblenden/
+  // verschieben und Applets flackern (Visibility-/Relayout → neue
+  // Höhen-Message → neuer Refit → …). Der initiale Fit (display:none)
+  // braucht die Offscreen-Box weiterhin.
+  const cs0 = getComputedStyle(section);
+  const inPlace = cs0.display !== "none" &&
+    Math.abs(section.clientHeight - H) <= 1 &&
+    Math.abs(section.clientWidth - W) <= 1;
+  const setImp = (p, v) => section.style.setProperty(p, v, "important");
+  const mode = document.documentElement.classList.contains("print-pdf") ? 1 : 0;
+  if (!inPlace) {
+    setImp("display", "block");
+    setImp("visibility", "hidden");
+    setImp("position", "fixed");
+    section.style.setProperty("left", "-99999px");
+    section.style.setProperty("top", "0");
+    setImp("width", W + "px");
+    setImp("height", H + "px");
+    // PRINT: bis setupPDF die Section in die .pdf-page-Box verschoben hat
+    // (2 Frames nach Class-Set) matchen die Regeln „.pdf-page > section"
+    // (Padding, box-sizing, text-align) und die layout-center-Flex-Regel
+    // NICHT → finale Geometrie hier per Inline-Styles erzwingen (Restore
+    // läuft unten über prevStyle). Sonst läuft der Fit auf falscher
+    // avail/Breite: der doPrint-Pass müsste alles neu fiten, und Applets
+    // melden für die falsche Boxbreite eine zu kleine Höhe.
+    const parent = section.parentElement;
+    if (mode === 1 && !(parent && parent.classList.contains("pdf-page"))) {
+      setImp("box-sizing", "border-box");
+      setImp("padding", "calc(1.5em * var(--slides-padding-scale, 1)) calc(2.5em * var(--slides-padding-scale, 1)) calc(2.4em * var(--slides-padding-scale, 1))");
+      if (section.classList.contains("layout-center")) {
+        setImp("display", "flex");
+        setImp("flex-direction", "column");
+        setImp("justify-content", "center");
+        setImp("align-items", "center");
+        setImp("text-align", "center");
+      } else {
+        setImp("text-align", "left");
+      }
+    }
+  }
+  const avail = _slideFitAvailable(section, title);
+  let best = null;
+  let s = 1;
+  // In-place ist der Body ein gestrecktes Flex-Kind (flex:1 1 auto) →
+  // scrollHeight = Boxhöhe (≈ avail, ±1px Subpixel-Rundung), NICHT die
+  // Inhaltshöhe → passtende Folien würden als 1px-Überlauf erkannt und auf
+  // MIN runtergeworfen. Streckung für die Messung neutralisieren (synchron,
+  // Wiederherstellung vor dem Paint → kein Flicker, kein Applet-Refit).
+  const flexSave = body.style.flex;
+  body.style.flex = "0 0 auto";
+  try {
+    const fits = (sc) => {
+      section.style.setProperty("--slides-body-scale", String(sc));
+      return body.scrollHeight <= avail + 0.5; // +0.5px: Subpixel-Rundung
+    };
+    const cached = section.__aicampusFit;
+    // Cache-Hit: nichts geändert (inkl. avail — s. u.) → gültig, 0 Layouts.
+    if (cached && cached.mode === mode && cached.w === W && cached.h === H &&
+        cached.avail === Math.round(avail) && cached.epoch === slideFitFontEpoch) {
+      return;
+    }
+    // Nur die Font-Epoche ist neu (gleiche Geometrie/Modus): eine Messung
+    // bei der alten Skala genügt — noch passt (und kein überbreiter Code,
+    // und kein bereits geshrinkter Code) → behalten. (Verändertes avail ist
+    // hier automatisch abgedeckt: fits() misst gegen die AKTUELLE avail.)
+    // Geschrunkener Code (Inline-Font aus einem früheren Shrink) zählt NICHT:
+    // seine px-Größe gilt für den Font, der beim damaligen Shrink lag — neue
+    // Fonts → Shrink muss neu berechnet werden (voller Fit).
+    if (cached && cached.mode === mode && cached.w === W && cached.h === H &&
+        fits(cached.scale) && !_hasWideCodeIn(section) &&
+        ![...section.querySelectorAll("pre")].some(p => p.style.getPropertyValue("font-size") !== "")) {
+      section.__aicampusFit = { mode, w: W, h: H, avail: Math.round(avail), epoch: slideFitFontEpoch, scale: cached.scale };
+      return;
+    }
+    for (let round = 0; round < 3; round++) {
+      const shrank = _shrinkWideCodeIn(section);
+      const h1 = (section.style.setProperty("--slides-body-scale", "1"), body.scrollHeight);
+      if (h1 <= avail + 0.5) {
+        best = 1;
+      } else {
+        section.style.setProperty("--slides-body-scale", String(SLIDE_FIT_S2));
+        const h2 = body.scrollHeight;
+        if (h2 <= avail + 0.5) {
+          // Skala 1 zu groß, S2 passt: 2-Punkte-Schätzung der Inhaltshöhe
+          // (gerade Linie durch (1, h1) und (S2, h2)) → s0, dann enges
+          // Bracket: passt s0 → Optimum in [s0, 1), sonst in (S2, s0].
+          const slope = (h1 - h2) / (1 - SLIDE_FIT_S2);
+          const s0 = slope < 0.5
+            ? SLIDE_FIT_S2
+            : Math.min(0.999, Math.max(SLIDE_FIT_MIN, SLIDE_FIT_S2 + (avail - h2) / slope));
+          let lo, hi;
+          if (fits(s0)) { lo = 1; hi = s0; } else { lo = s0; hi = SLIDE_FIT_S2; }
+          // Bisektion: die Höhe ist monoton steigend in der Skala →
+          // „passt" ist monoton → konvergiert gegen die größte passende
+          // Skala (lo = zu groß, hi = passt, immer lo > hi).
+          for (let i = 0; i < SLIDE_FIT_BISECT && lo - hi > 0.004; i++) {
+            const mid = (lo + hi) / 2;
+            if (fits(mid)) hi = mid; else lo = mid;
+          }
+          best = hi;
+        } else {
+          // Selbst S2 passt nicht (sehr hoher Inhalt, selten): Grobsuche
+          // ABWÄRTS ab S2 (×0.8; lo = größt bekannte zu-große Skala).
+          let lo = SLIDE_FIT_S2;
+          let hi = null;
+          while (lo > SLIDE_FIT_MIN) {
+            const sc = Math.max(SLIDE_FIT_MIN, lo * 0.8);
+            if (fits(sc)) { hi = sc; break; }
+            lo = sc;
+          }
+          if (hi !== null) {
+            for (let i = 0; i < SLIDE_FIT_BISECT && lo - hi > 0.002; i++) {
+              const mid = (lo + hi) / 2;
+              if (fits(mid)) hi = mid; else lo = mid;
+            }
+            best = hi;
+          }
+          s = SLIDE_FIT_MIN; // auch MIN zu groß → Letztausgang MIN
+        }
+      }
+      if (!shrank) break;
+    }
+  } finally {
+    body.style.flex = flexSave;
+    if (prevStyle !== null) section.setAttribute("style", prevStyle);
+    else section.removeAttribute("style");
+  }
+  // Style-Write nur bei geänderter Skala (sonst: Reflow → Applet-Relayout
+  // → neue Höhen-Message → Refit-Schleife).
+  const final = String(best !== null ? best : s);
+  if (section.style.getPropertyValue("--slides-body-scale") !== final) {
+    section.style.setProperty("--slides-body-scale", final);
+  }
+  section.__aicampusFit = { mode, w: W, h: H, avail: Math.round(avail), epoch: slideFitFontEpoch, scale: parseFloat(final) };
+}
+
+/** Macrotask-Yield: Event-Loop an Eingaben/Rendering abgeben — für
+ *  chunked async Pipelines, die die UI nicht einfrieren dürfen (z. B.
+ *  Editor-Preview). `await` auf gecachte Promises ginge nur als
+ *  Microtask → keine Event-Loop-Abgabe. */
+function yieldToMain() {
+  return new Promise((r) => setTimeout(r, 0));
+}
+
+/** Auto-Fit für ALLE (Blatt-)Folien eines .slides-Containers — vor
+ *  reveal.initialize() aufrufen (s. o.). W/H = logische Folien-Größe
+ *  (960 × 960/Ratio), unabhängig von der Viewport-Größe. */
+function fitSlides(slidesEl, W, H) {
+  slidesEl.dataset.slideFitW = String(W);
+  slidesEl.dataset.slideFitH = String(H);
+  slidesEl.querySelectorAll("section").forEach((s) => {
+    if (s.querySelector(":scope > section")) return; // Stack-Eltern: kein eigener Körper
+    fitSlideSection(s, W, H);
+  });
+}
+
+/** Folie, die `el` enthält, neu fiten — für asynchrone Höhenänderungen
+ *  nach dem initialen Fit (Image-Load, Applet-Höhen-Message). W/H kommen
+ *  aus dem dataset von fitSlides. Cache-Invalidierung davor: die Änderung
+ *  kennt der Fit-Cache nicht → voller Fit statt Cache-Hit. */
+function aicampusRefitSlideOf(el) {
+  const section = el && el.closest ? el.closest("section") : null;
+  const slidesEl = section ? section.closest(".slides") : null;
+  if (!section || !slidesEl) return;
+  if (section.querySelector(":scope > section")) return;
+  const W = parseFloat(slidesEl.dataset.slideFitW);
+  const H = parseFloat(slidesEl.dataset.slideFitH);
+  if (!isFinite(W) || !isFinite(H)) return;
+  aicampusInvalidateSlideFit(section);
+  fitSlideSection(section, W, H);
+}
+
+// Image-Load: die Bildhöhe ist erst nach dem Laden bekannt → Folie neu
+// fiten. "load" bubblert nicht → Capture-Phase am document.
+document.addEventListener("load", (e) => {
+  if (e.target instanceof HTMLImageElement) aicampusRefitSlideOf(e.target);
+}, true);
+
+// Fonts: der initiale Fit läuft VOR dem KaTeX-Webfont-Load (die Fonts werden
+// erst durch das Formel-Rendering angefordert) — font-swap ändert die
+// Formel-Höhen (paar px) → ohne Refit passen dichte Folien danach nicht.
+// "loadingdone" feuert nach JEDEM Font-Load-Batch (fonts.ready wäre ein
+// One-Shot, der vor dem KaTeX-Rendering schon gefeuert haben kann).
+// Epoche bumpen: die Fit-Caches sind damit „nur Fonts veraltet" → jeder
+// Refit kostet eine einzige Messung bei der alten Skala (statt voller
+// Bisektion), es sei denn, die Folie passt nicht mehr / Code breiter.
+if (document.fonts && document.fonts.addEventListener) {
+  document.fonts.addEventListener("loadingdone", () => {
+    slideFitFontEpoch++;
+    // Chunked (Yield pro Folie): jeder Refit ist ein gezwungenes Layout —
+    // synchron über ein großes Deck wäre das eine Freeze-Strecke (v. a.
+    // beim ersten Render, wenn die KaTeX-Fonts hier nachladen).
+    // fitPending-Marken auflösen: diese Folien sind damit gefitet und
+    // brauchen den Lazy-/Background-Fit nicht mehr.
+    (async () => {
+      for (const slidesEl of document.querySelectorAll(".slides[data-slide-fit-w]")) {
+        const W = parseFloat(slidesEl.dataset.slideFitW);
+        const H = parseFloat(slidesEl.dataset.slideFitH);
+        if (!isFinite(W) || !isFinite(H)) continue;
+        for (const s of slidesEl.querySelectorAll("section")) {
+          if (s.querySelector(":scope > section")) continue;
+          if (s.dataset.fitPending !== undefined) delete s.dataset.fitPending;
+          fitSlideSection(s, W, H);
+          await yieldToMain();
+        }
+      }
+    })();
+  });
 }
 
 /* Seitenverhältnis (Breite/Höhe) aus dem Theme — kommt als CSS-Variable
@@ -426,6 +846,9 @@ async function buildSlideSection(slide, footerText, slidePos) {
       // v = Unterfolien-Index (Parität zur slides-refmap-Iteration).
       const pos = slidePos ? { ...slidePos, v } : null;
       stack.appendChild(await buildSlideSection(slide.children[v], footerText, pos));
+      // Yield: großer Stack = eine Sync-Strecke pro Unterfolie (KaTeX) —
+      // ohne Yield bliebe der Editor im Editor-Preview-Build eingefroren.
+      await yieldToMain();
     }
     return stack;
   }
@@ -439,6 +862,7 @@ async function buildSlideSection(slide, footerText, slidePos) {
   // faden ein/aus, der Inline-Transform-Zoom bleibt erhalten.
   const transition = slide.transition || SLIDE_DEFAULT_TRANSITION;
   if (footerText) section.setAttribute("data-footer", footerText);
+  if (slide.uid) section.setAttribute("data-slide-uid", slide.uid); // Live-Notizen (slide_uid)
   const pos = slidePos ? { ...slidePos, v: 0 } : null;
   await renderSlideInto(slide, section, pos);
   // Folien-Hintergrund (background: ![Titel](…)):
@@ -619,6 +1043,11 @@ function wireBgZoom(reveal) {
   });
 }
 
+// Node-Typen von Reveal's IMPLIZITEM Auto-Animate-Text-Matching
+// (h1–h6, p, li, pre — Key: nodeName + ":::" + innerText). Medien
+// (img, video, iframe) werden per src gematcht und haben kein innerText.
+const AUTOANIMATE_TEXT_NODES = /^(H[1-6]|P|LI|PRE)$/;
+
 /**
  * Reveal-Config `autoAnimateMatcher`: Auto-Animate-Paare filtern und
  * gezoomte Applets (data-zoom) überspringen — sonst würde AutoAnimate den
@@ -626,15 +1055,28 @@ function wireBgZoom(reveal) {
  * Elemente werden von Reveal als nicht passende behandelt (ein-/ausfaden),
  * ihr transform-Zoom bleibt unangetastet.
  *
+ * Zusätzlich: IMPLIZITE Text-Paare mit leerem innerText verwerfen.
+ * innerText ist leer für unentdeckte Fragments (visibility:hidden) und
+ * display:none-Inhalt (aside.notes) — solche Elemente teilen sich den
+ * degenerierten Key (z. B. "LI:::") und paaren sich per Index mit den
+ * leeren Elementen der Nachbarfolie → Translate- + Fontsize-Morph
+ * ("driftende Einblendung") ohne jeglichen Autor-Intent. Explizite
+ * Paare (data-id) bleiben unberührt; Medien-Paare (src-Key) ebenfalls.
+ *
  * Wichtig: `this` ist die AutoAnimate-Instanz (Reveal ruft den Matcher per
  * matcher.call(this, fromSlide, toSlide) auf) → getAutoAnimatePairs steht
  * hier als Instanz-Methode zur Verfügung.
  */
 function aicampusAutoAnimateMatcher(fromSlide, toSlide) {
   const pairs = this.getAutoAnimatePairs(fromSlide, toSlide);
-  return pairs.filter(
-    (pair) => !pair.from.hasAttribute("data-zoom") && !pair.to.hasAttribute("data-zoom")
-  );
+  return pairs.filter((pair) => {
+    if (pair.from.hasAttribute("data-zoom") || pair.to.hasAttribute("data-zoom")) return false;
+    if (pair.from.hasAttribute("data-id") || pair.to.hasAttribute("data-id")) return true;
+    if (AUTOANIMATE_TEXT_NODES.test(pair.from.nodeName) || AUTOANIMATE_TEXT_NODES.test(pair.to.nodeName)) {
+      return (pair.from.innerText || "").trim() !== "" && (pair.to.innerText || "").trim() !== "";
+    }
+    return true;
+  });
 }
 
 /**

@@ -24,7 +24,7 @@ class _FakeRequest:
     url = _FakeUrl()
 
 
-COURSE = {"id": 1, "name": "ML-Kurs", "semester": "SS 2026", "description": "Dummy"}
+COURSE = {"id": 1, "name": "ML-Kurs", "short_info": "SS 2026", "description": "Dummy"}
 
 TASK_WS = {
     "id": 42,
@@ -96,6 +96,7 @@ def base_ctx(task, is_tutor, tpl_type):
         "prev_task": None,
         "next_task": {"id": 99, "title": "Nächste"},
         "LLM_TIMEOUT": 120,
+        "grading_poll_timeout": 360,
         "preview_base": "",
         "preview_base_domain": None,
     }
@@ -115,6 +116,7 @@ def review_ctx(task):
         "student_username": "testuser",
         "hints": [],
         "hints_enabled": task["hints_enabled"],
+        "review_qs": "?annotation_filter=%C3%9CG-1&sort=task-42&sort_dir=asc",
     })
     return ctx
 

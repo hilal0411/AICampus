@@ -127,7 +127,7 @@ const initChalkboard = function ( Reveal ) {
 			cursor: 'url(' + path + 'img/boardmarker-orange.png), auto'
 		},
 		{
-			color: 'rgba(150,0,20150,1)',
+			color: 'rgba(150,0,150,1)', // AICAMPUS PATCH: Tippfehler (20150) → gültige Farbe
 			cursor: 'url(' + path + 'img/boardmarker-purple.png), auto'
 		},
 		{
@@ -425,6 +425,7 @@ const initChalkboard = function ( Reveal ) {
 	};
 
 	function switchBoard( boardIdx ) {
+		boardIdx = Math.max( 0, Math.min( 999, boardIdx ) ); // AICAMPUS PATCH: Seiten 1…1000
 		selectBoard( boardIdx, true );
 		// broadcast
 		var message = new CustomEvent( messageType );
@@ -502,7 +503,8 @@ const initChalkboard = function ( Reveal ) {
 			container.style.visibility = 'hidden';
 
 			if ( colorButtons ) {
-				var palette = createPalette( chalks, colorButtons );
+				// AICAMPUS PATCH: Palette folgt dem Theme (Whiteboard: Filzstifte statt Kreiden)
+				var palette = createPalette( pens[ id ], colorButtons );
         palette.dataset.mode = id;
 				container.appendChild( palette );
 			}
@@ -510,7 +512,7 @@ const initChalkboard = function ( Reveal ) {
 				var handle = document.createElement( 'div' );
 				handle.classList.add( 'boardhandle' );
 				// AICAMPUS PATCH: Unicode-Pfeile statt Font Awesome
-				handle.innerHTML = '<ul><li><a id="previousboard" href="#" title="Previous board">&#8593;</a></li><li><a id="nextboard" href="#" title="Next board">&#8595;</a></li></ul>';
+				handle.innerHTML = '<ul><li><a id="previousboard" href="#" title="Vorherige Seite">&#8593;</a></li><li class="boardnum" title="Whiteboard-Seite">' + ( ( board || 0 ) + 1 ) + '</li><li><a id="nextboard" href="#" title="Nächste Seite">&#8595;</a></li></ul>';
 				handle.querySelector( '#previousboard' ).addEventListener( 'click', function ( e ) {
 					e.preventDefault();
 					switchBoard( board - 1 );
@@ -531,6 +533,13 @@ const initChalkboard = function ( Reveal ) {
 				container.appendChild( handle );
 			}
 		}
+
+		// AICAMPUS PATCH: Abdunklung des Bereichs außerhalb der Folie, solange dort
+		// gezeichnet/radiert werden soll (s. updateOutsideShade); liegt unter Palette + Canvas.
+		var shade = document.createElement( 'div' );
+		shade.className = 'aicampus-outside-shade';
+		container.insertBefore( shade, container.firstChild );
+		drawingCanvas[ id ].shade = shade;
 
 		var canvas = document.createElement( 'canvas' );
 		canvas.setAttribute( 'data-chalkboard', id );
@@ -669,14 +678,34 @@ const initChalkboard = function ( Reveal ) {
 		if ( event.type === 'clear' && slideData.events.length && slideData.events[ slideData.events.length - 1 ].type === 'clear' ) {
 			return;
 		}
-		var i = slideData.events.length;
-		while ( i > 0 && event.time < slideData.events[ i - 1 ].time ) {
-			i--;
+		// AICAMPUS PATCH (Live-Notizen): immer hinten anhängen (der Server
+		// ordnet nach Ankunft; Zeitstempel Mehrerer Tutoren sind nicht
+		// vergleichbar) und Gruppen-ID `sid` vergeben (ein Stroke / eine
+		// Radierer-Sitzung / ein clear) — Basis für Undo je Autor.
+		if ( liveActive() && LIVE_TYPES[ event.type ] ) {
+			event.sid = ( event.type === 'draw' || event.type === 'erase' || event.type === 'strokeend' )
+				? ( strokeSid || ( strokeSid = newSid() ) ) : newSid();
 		}
-		slideData.events.splice( i, 0, event );
+		slideData.events.push( event );
 		slideData.duration = Math.max( slideData.duration, Date.now() - slideStart ) + 1;
+		if ( liveActive() && LIVE_TYPES[ event.type ] ) {
+			window.aicampusLive.onEvent( mode, slideIndices, event );
+		}
 
 		storageChanged();
+	}
+
+	// AICAMPUS PATCH (Live-Notizen): Hilfen. Nur draw/erase/strokeend/clear
+	// werden geteilt; open/close/selectboard bleiben persönlicher Zustand.
+	var LIVE_TYPES = { draw: 1, erase: 1, strokeend: 1, clear: 1 };
+	var strokeSid = null;
+	var replayTimeout = null;
+	var sidCounter = 0;
+	function liveActive() {
+		return !!( window.aicampusLive && window.aicampusLive.active );
+	}
+	function newSid() {
+		return window.aicampusLive.userKey + '-' + Date.now().toString( 36 ) + ( ++sidCounter ).toString( 36 );
 	}
 
 	/**
@@ -728,7 +757,10 @@ const initChalkboard = function ( Reveal ) {
 	 */
 	function getSlideData( indices, id ) {
 		if ( id == undefined ) id = mode;
-		if ( !indices ) indices = slideIndices;
+		// AICAMPUS PATCH: das Whiteboard (id 1) ist global — ein Datensatz
+		// für alle Folien (Seiten = event.board).
+		if ( id == 1 ) indices = { h: 0, v: 0 };
+		else if ( !indices ) indices = slideIndices;
 		var data;
 		for ( var i = 0; i < storage[ id ].data.length; i++ ) {
 			if ( storage[ id ].data[ i ].slide.h === indices.h && storage[ id ].data[ i ].slide.v === indices.v && storage[ id ].data[ i ].slide.f === indices.f ) {
@@ -755,8 +787,9 @@ const initChalkboard = function ( Reveal ) {
 		if ( !indices ) indices = slideIndices;
 		var duration = 0;
 		for ( var id = 0; id < 2; id++ ) {
+			var ind = id == 1 ? { h: 0, v: 0 } : indices; // Whiteboard global
 			for ( var i = 0; i < storage[ id ].data.length; i++ ) {
-				if ( storage[ id ].data[ i ].slide.h === indices.h && storage[ id ].data[ i ].slide.v === indices.v && storage[ id ].data[ i ].slide.f === indices.f ) {
+				if ( storage[ id ].data[ i ].slide.h === ind.h && storage[ id ].data[ i ].slide.v === ind.v && storage[ id ].data[ i ].slide.f === ind.f ) {
 					duration = Math.max( duration, storage[ id ].data[ i ].duration );
 					break;
 				}
@@ -939,9 +972,17 @@ const initChalkboard = function ( Reveal ) {
 	 ** Drawings
 	 ******************************************************************/
 
+	// AICAMPUS PATCH: Stift-/Kreide-/Radierer-Größe skaliert mit der Folie
+	// (Referenz: Skala 1.5 ≈ 1440 px Breite = bisherige Pixelwerte). Muss mit
+	// static/js/slide-live-viewer.js (PEN_REF) + dem Laser (slides_present.html)
+	// übereinstimmen.
+	function penK() {
+		return drawingCanvas[ 0 ].scale / 1.5;
+	}
+
 	function drawWithBoardmarker( context, fromX, fromY, toX, toY, colorIdx ) {
 		if ( colorIdx == undefined ) colorIdx = color[ mode ];
-		context.lineWidth = boardmarkerWidth;
+		context.lineWidth = boardmarkerWidth * penK();
 		context.lineCap = 'round';
 		context.strokeStyle = boardmarkers[ colorIdx ].color;
 		context.beginPath();
@@ -952,7 +993,7 @@ const initChalkboard = function ( Reveal ) {
 
 	function drawWithChalk( context, fromX, fromY, toX, toY, colorIdx ) {
 		if ( colorIdx == undefined ) colorIdx = color[ mode ];
-		var brushDiameter = chalkWidth;
+		var brushDiameter = chalkWidth * penK();
 		context.lineWidth = brushDiameter;
 		context.lineCap = 'round';
 		context.fillStyle = chalks[ colorIdx ].color; // 'rgba(255,255,255,0.5)';
@@ -987,15 +1028,24 @@ const initChalkboard = function ( Reveal ) {
 		// sonst 20px versetzt radieren.
 		context.save();
 		context.beginPath();
-		context.arc( x, y, eraser.radius, 0, 2 * Math.PI, false );
+		var er = eraser.radius * penK();
+		context.arc( x, y, er, 0, 2 * Math.PI, false );
 		context.clip();
-		context.clearRect( x - eraser.radius - 1, y - eraser.radius - 1, eraser.radius * 2 + 2, eraser.radius * 2 + 2 );
+		context.clearRect( x - er - 1, y - er - 1, er * 2 + 2, er * 2 + 2 );
 		context.restore();
 		if ( mode == 1 && grid ) {
-			redrawGrid( x, y, eraser.radius );
+			redrawGrid( x, y, er );
 		}
 	}
 
+
+	// AICAMPUS PATCH: die Palette der Tafel hat ein eigenes (inline gesetztes)
+	// visibility → sie erbt das Verbergen des Containers nicht und blieb
+	// (unsichtbar, opacity 0) bedienbar. Daher beim Öffnen/Schließen mitsetzen.
+	function setBoardPalette( v ) {
+		var pal = drawingCanvas[ 1 ].container && drawingCanvas[ 1 ].container.querySelector( '.palette' );
+		if ( pal ) pal.style.visibility = v;
+	}
 
 	/**
 	 * Show an overlay for the chalkboard.
@@ -1004,6 +1054,7 @@ const initChalkboard = function ( Reveal ) {
 //console.log("showChalkboard");
 		drawingCanvas[ 1 ].container.style.opacity = 1;
 		drawingCanvas[ 1 ].container.style.visibility = 'visible';
+		setBoardPalette( 'visible' );
 		mode = 1;
 	}
 
@@ -1014,6 +1065,7 @@ const initChalkboard = function ( Reveal ) {
 	function closeChalkboard() {
 		drawingCanvas[ 1 ].container.style.opacity = 0;
 		drawingCanvas[ 1 ].container.style.visibility = 'hidden';
+		setBoardPalette( 'hidden' );
 		lastX = null;
 		lastY = null;
 		mode = 0;
@@ -1147,12 +1199,19 @@ const initChalkboard = function ( Reveal ) {
 
 		board = boardIdx;
 		redrawChalkboard( boardIdx );
-		if ( record ) {
-			recordEvent( { type: 'selectboard' } );
-		}
+		// AICAMPUS PATCH: die aktuelle Whiteboard-Seite ist Sitzungszustand
+		// (global über alle Folien) → kein selectboard-Event mehr.
+	}
+
+	// AICAMPUS PATCH: Seitennummer im Board-Handle
+	function updateBoardNum() {
+		document.querySelectorAll( '.boardhandle .boardnum' ).forEach( function ( el ) {
+			el.textContent = board + 1;
+		} );
 	}
 
 	function redrawChalkboard( boardIdx ) {
+		updateBoardNum();
 		clearCanvas( 1 );
 		var slideData = getSlideData( slideIndices, 1 );
 		var index = 0;
@@ -1328,10 +1387,25 @@ const initChalkboard = function ( Reveal ) {
 
 	function startPlayback( timestamp, finalMode ) {
 //console.log("playback " + timestamp );
+		// AICAMPUS PATCH: keinen laufenden Strich unterbrechen –
+		// clearCanvas + lastX=null würde sonst mitten im Strich eine
+		// Linie von (0,0) zeichnen und im Storage speichern.
+		if ( drawing || erasing ) {
+			slidechangeTimeout = setTimeout( startPlayback, 200, timestamp, finalMode );
+			return;
+		}
+		// AICAMPUS PATCH: Duration neu bestimmen. `timestamp` wurde beim
+		// Slide-Wechsel gefangen – Striche, die in den 800ms danach
+		// gezeichnet wurden, hätten event.time > timestamp und würden
+		// nie re-rendered (Tinte verschwindet vom Canvas).
+		if ( !playback ) {
+			var d = getSlideDuration();
+			if ( d > timestamp ) timestamp = d;
+		}
 		slideStart = Date.now() - timestamp;
 		closeChalkboard();
 		mode = 0;
-		board = 0;
+		// AICAMPUS PATCH: aktuelle Whiteboard-Seite bleibt über Replay/Folienwechsel
 		for ( var id = 0; id < 2; id++ ) {
 			clearCanvas( id );
 			var slideData = getSlideData( slideIndices, id );
@@ -1370,6 +1444,12 @@ const initChalkboard = function ( Reveal ) {
 	function playEvent( id, event, timestamp ) {
 //console.log( timestamp +" / " + JSON.stringify(event));
 //console.log( id + ": " + timestamp +" / " +  event.time +" / " + event.type +" / " + mode );
+		// AICAMPUS PATCH (Live-Notizen): selectboard-Events werden nicht
+		// geteilt → im Whiteboard nur Events des aktuellen Boards zeichnen.
+		if ( id == 1 && event.board !== undefined && event.board !== board &&
+			( event.type === 'draw' || event.type === 'erase' || event.type === 'clear' ) ) {
+			return;
+		}
 		switch ( event.type ) {
 		case 'open':
 			if ( timestamp <= event.time ) {
@@ -1388,9 +1468,6 @@ const initChalkboard = function ( Reveal ) {
 			break;
 		case 'clear':
 			clearCanvas( id );
-			break;
-		case 'selectboard':
-			selectBoard( event.board );
 			break;
 		case 'draw':
 			drawLine( id, event, timestamp );
@@ -1419,12 +1496,15 @@ const initChalkboard = function ( Reveal ) {
 	};
 
 	function startErasing( x, y ) {
+		strokeSid = null; // AICAMPUS PATCH: neue Gruppe (Live-Notizen)
 		drawing = false;
 		erasing = true;
 		erasePoint( x, y );
 	}
 
 	function erasePoint( x, y ) {
+		var cfg = Reveal.getConfig();
+		if ( x < 0 || y < 0 || x > cfg.width || y > cfg.height ) return; // AICAMPUS PATCH: nur innerhalb der Folie
 		var ctx = drawingCanvas[ mode ].context;
 		var scale = drawingCanvas[ mode ].scale;
 		var xOffset = drawingCanvas[ mode ].xOffset;
@@ -1447,6 +1527,7 @@ const initChalkboard = function ( Reveal ) {
 	}
 
 	function stopErasing() {
+		updateOutsideShade( null );
 		if ( erasing ) {
 			// AICAMPUS PATCH: stroke-Ende markieren, damit undo() die
 			// komplette Radierer-Sitzung auf einmal entfernen kann.
@@ -1458,7 +1539,27 @@ const initChalkboard = function ( Reveal ) {
 		erasing = false;
 	}
 
+	// AICAMPUS PATCH: Zeiger (Seitenkoordinaten) außerhalb der Folie → Außenbereich
+	// sanft abdunkeln (Hinweis: dort wird nicht gezeichnet); null → ausblenden.
+	function updateOutsideShade( x, y ) {
+		for ( var id = 0; id < 2; id++ ) {
+			var dc = drawingCanvas[ id ];
+			if ( !dc || !dc.shade ) continue;
+			var on = false;
+			if ( x != null && id === mode ) {
+				var w = storage[ id ].width * dc.scale, h = storage[ id ].height * dc.scale;
+				dc.shade.style.left = dc.xOffset + 'px';
+				dc.shade.style.top = dc.yOffset + 'px';
+				dc.shade.style.width = w + 'px';
+				dc.shade.style.height = h + 'px';
+				on = x < dc.xOffset || x > dc.xOffset + w || y < dc.yOffset || y > dc.yOffset + h;
+			}
+			dc.shade.classList.toggle( 'on', on );
+		}
+	}
+
 	function startDrawing( x, y ) {
+		strokeSid = null; // AICAMPUS PATCH: neue Gruppe (Live-Notizen)
 		drawing = true;
 
 		var ctx = drawingCanvas[ mode ].context;
@@ -1469,7 +1570,35 @@ const initChalkboard = function ( Reveal ) {
 		lastY = y * scale + yOffset;
 	}
 
+	// AICAMPUS PATCH: Zeichnen nur innerhalb der Folie (Config-Raum 0…width × 0…height):
+	// Strecke an den Folienrand clippen (Liang–Barsky); null = komplett außerhalb.
+	// Verhindert Striche im Letterbox-Bereich (fehlen sonst im PDF-Export).
+	function clipToSlide( x1, y1, x2, y2 ) {
+		var cfg = Reveal.getConfig();
+		var dx = x2 - x1, dy = y2 - y1, t0 = 0, t1 = 1;
+		var p = [ -dx, dx, -dy, dy ];
+		var q = [ x1, cfg.width - x1, y1, cfg.height - y1 ];
+		for ( var i = 0; i < 4; i++ ) {
+			if ( p[ i ] === 0 ) {
+				if ( q[ i ] < 0 ) return null;
+			} else {
+				var r = q[ i ] / p[ i ];
+				if ( p[ i ] < 0 ) {
+					if ( r > t1 ) return null;
+					if ( r > t0 ) t0 = r;
+				} else {
+					if ( r < t0 ) return null;
+					if ( r < t1 ) t1 = r;
+				}
+			}
+		}
+		return [ x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy ];
+	}
+
 	function drawSegment( fromX, fromY, toX, toY, colorIdx ) {
+		var clipped = clipToSlide( fromX, fromY, toX, toY );
+		if ( !clipped ) return;
+		fromX = clipped[ 0 ]; fromY = clipped[ 1 ]; toX = clipped[ 2 ]; toY = clipped[ 3 ];
 		var ctx = drawingCanvas[ mode ].context;
 		var scale = drawingCanvas[ mode ].scale;
 		var xOffset = drawingCanvas[ mode ].xOffset;
@@ -1499,6 +1628,7 @@ const initChalkboard = function ( Reveal ) {
 	}
 
 	function stopDrawing() {
+		updateOutsideShade( null );
 		if ( drawing ) {
 			// AICAMPUS PATCH: stroke-Ende markieren, damit undo() den
 			// kompletten Stroke auf einmal entfernen kann.
@@ -1517,9 +1647,10 @@ const initChalkboard = function ( Reveal ) {
 	// zuvor gezeichneten Strokes wieder. Strokes werden durch
 	// „strokeend"-Events (beim Mouse-/Touch-up) abgegrenzt, sodass ein
 	// Strg+Z genau den letzten Stroke bzw. die letzte Radierer-Sitzung
-	// entfernt.
+	// entfernt. readOnly (Laser-Modus) blockiert NUR die Zeichen-Eingaben;
+	// Undo bearbeitet nur die Event-Historie + Replay → auch im Laser-Modus.
 	function undo() {
-		if ( readOnly ) return;
+		if ( liveActive() ) return liveHistory( 'undo' );
 		var slideData = getSlideData( undefined, mode );
 		var events = slideData.events;
 		if ( !events.length ) return;
@@ -1563,11 +1694,33 @@ const initChalkboard = function ( Reveal ) {
 	var redoStack = {};
 
 	function redoKey() {
+		if ( mode == 1 ) return "wb-" + board; // Whiteboard: je Seite
 		return slideIndices.h + "-" + slideIndices.v + "-" + slideIndices.f + "-" + mode;
 	}
 
+	// AICAMPUS PATCH (Live-Notizen): gemeinsame History je Folie / Whiteboard-Seite
+	// für alle Dozenten. Undo/Redo führt der SERVER (eine Reihenfolge für alle);
+	// das Ergebnis kommt als remove-/append-Op zurück (applyRemote).
+	function liveHistory( kind ) {
+		window.aicampusLive.onHistory( kind, mode, mode == 1 ? { h: 0, v: 0, f: board } : slideIndices );
+	}
+
+	function replayCurrent() {
+		// Mitten im eigenen Strich nicht neu rendern (Canvas-Clear würde die Tinte
+		// kurz löschen / den Strich unterbrechen) → nach dem Strich nachholen.
+		if ( drawing || erasing ) {
+			clearTimeout( replayTimeout );
+			replayTimeout = setTimeout( replayCurrent, 150 );
+			return;
+		}
+		stopPlayback();
+		clearCanvas( mode );
+		startPlayback( getSlideDuration(), mode );
+		updateStorage();
+	}
+
 	function redo() {
-		if ( readOnly ) return;
+		if ( liveActive() ) return liveHistory( 'redo' );
 		var stack = redoStack[ redoKey() ];
 		if ( !stack || !stack.length ) return;
 		var removed = stack.pop();
@@ -1587,9 +1740,17 @@ const initChalkboard = function ( Reveal ) {
 
 	function setupCanvasEvents( canvas ) {
 // TODO: check all touchevents
+		// AICAMPUS PATCH: nur EIN Finger/Stift pro Strich. Ein zweiter Touch
+		// (z.B. die ruhende Hand) startete sonst selbst einen neuen
+		// startDrawing an SEINER Position (zusätzliche Linie, oft zur
+		// Bildschirmecke — landet im Storage und erscheint beim Slide-
+		// Re-Render) und sein touchend brach den laufenden Strich ab
+		// (Lücken im Storage).
+		var drawTouchId = null;
 		canvas.addEventListener( 'touchstart', function ( evt ) {
 			evt.preventDefault();
 //console.log("Touch start");
+			if ( drawTouchId != null ) return;
 			if ( !readOnly && evt.target.getAttribute( 'data-chalkboard' ) == mode ) {
 				var scale = drawingCanvas[ mode ].scale;
 				var xOffset = drawingCanvas[ mode ].xOffset;
@@ -1598,6 +1759,8 @@ const initChalkboard = function ( Reveal ) {
 				var touch = evt.touches[ 0 ];
 				mouseX = touch.pageX;
 				mouseY = touch.pageY;
+				updateOutsideShade( mouseX, mouseY );
+				drawTouchId = touch.identifier;
         if ( color[ mode ]  < 0 ) {
           startErasing( ( mouseX - xOffset ) / scale, ( mouseY - yOffset ) / scale);
         }
@@ -1617,28 +1780,44 @@ const initChalkboard = function ( Reveal ) {
 				var xOffset = drawingCanvas[ mode ].xOffset;
 				var yOffset = drawingCanvas[ mode ].yOffset;
 
-				var touch = evt.touches[ 0 ];
+				// AICAMPUS PATCH: den Zeichen-Finger verfolgen statt blind
+				// touches[0] (bei Multi-Touch wäre das der ANDERE Finger →
+				// Linie springt dorthin). Zeichen-Finger weg → Strich endet.
+				var touch = null;
+				for ( var ti = 0; ti < evt.touches.length; ti++ ) {
+					if ( evt.touches[ ti ].identifier === drawTouchId ) { touch = evt.touches[ ti ]; break; }
+				}
+				if ( !touch ) {
+					drawTouchId = null;
+					stopDrawing();
+					stopErasing();
+					return;
+				}
 				mouseX = touch.pageX;
 				mouseY = touch.pageY;
+				updateOutsideShade( mouseX, mouseY );
 
 				if ( drawing ) {
-					drawSegment( ( lastX - xOffset ) / scale, ( lastY - yOffset ) / scale, ( mouseX - xOffset ) / scale, ( mouseY - yOffset ) / scale, color[ mode ] );
-					// broadcast
-					var message = new CustomEvent( messageType );
-					message.content = {
-						sender: 'chalkboard-plugin',
-						type: 'draw',
-						timestamp: Date.now() - slideStart,
-						mode,
-						board,
-						fromX: ( lastX - xOffset ) / scale,
-						fromY: ( lastY - yOffset ) / scale,
-						toX: ( mouseX - xOffset ) / scale,
-						toY: ( mouseY - yOffset ) / scale,
-						color: color[ mode ]
-					};
-					document.dispatchEvent( message );
-
+					// AICAMPUS PATCH: lastX==null (z. B. Slide-Wechsel
+					// mitten im Strich) -> kein Segment von (0,0)
+					if ( lastX != null ) {
+						drawSegment( ( lastX - xOffset ) / scale, ( lastY - yOffset ) / scale, ( mouseX - xOffset ) / scale, ( mouseY - yOffset ) / scale, color[ mode ] );
+						// broadcast
+						var message = new CustomEvent( messageType );
+						message.content = {
+							sender: 'chalkboard-plugin',
+							type: 'draw',
+							timestamp: Date.now() - slideStart,
+							mode,
+							board,
+							fromX: ( lastX - xOffset ) / scale,
+							fromY: ( lastY - yOffset ) / scale,
+							toX: ( mouseX - xOffset ) / scale,
+							toY: ( mouseY - yOffset ) / scale,
+							color: color[ mode ]
+						};
+						document.dispatchEvent( message );
+					}
 					lastX = mouseX;
 					lastY = mouseY;
 				} else {
@@ -1663,6 +1842,20 @@ const initChalkboard = function ( Reveal ) {
 
 		canvas.addEventListener( 'touchend', function ( evt ) {
 			evt.preventDefault();
+			// AICAMPUS PATCH: nur der Zeichen-Finger beendet den Strich;
+			// ein zweiter Finger, der loslässt, darf ihn nicht abbrechen.
+			var t = evt.changedTouches[ 0 ];
+			if ( drawTouchId != null && t && t.identifier !== drawTouchId && evt.touches.length > 0 ) return;
+			drawTouchId = null;
+			stopDrawing();
+			stopErasing();
+		}, false );
+
+		// AICAMPUS PATCH: touchcancel (System-Geste greift ein) bricht den
+		// Strich sauber ab, statt "drawing" stecken zu lassen.
+		canvas.addEventListener( 'touchcancel', function ( evt ) {
+			evt.preventDefault();
+			drawTouchId = null;
 			stopDrawing();
 			stopErasing();
 		}, false );
@@ -1677,6 +1870,7 @@ const initChalkboard = function ( Reveal ) {
 
 				mouseX = evt.pageX;
 				mouseY = evt.pageY;
+				updateOutsideShade( mouseX, mouseY );
 
 				if ( color[ mode ]  < 0 || evt.button == 2 || evt.button == 1 ) {
           if ( color[ mode ]  >= 0 ) {
@@ -1720,25 +1914,28 @@ const initChalkboard = function ( Reveal ) {
 
 				mouseX = evt.pageX;
 				mouseY = evt.pageY;
+				updateOutsideShade( mouseX, mouseY );
 
 				if ( drawing ) {
-					drawSegment( ( lastX - xOffset ) / scale, ( lastY - yOffset ) / scale, ( mouseX - xOffset ) / scale, ( mouseY - yOffset ) / scale, color[ mode ] );
-					// broadcast
-					var message = new CustomEvent( messageType );
-					message.content = {
-						sender: 'chalkboard-plugin',
-						type: 'draw',
-						timestamp: Date.now() - slideStart,
-						mode,
-						board,
-						fromX: ( lastX - xOffset ) / scale,
-						fromY: ( lastY - yOffset ) / scale,
-						toX: ( mouseX - xOffset ) / scale,
-						toY: ( mouseY - yOffset ) / scale,
-						color: color[ mode ]
-					};
-					document.dispatchEvent( message );
-
+					// AICAMPUS PATCH: lastX==null -> kein Segment von (0,0)
+					if ( lastX != null ) {
+						drawSegment( ( lastX - xOffset ) / scale, ( lastY - yOffset ) / scale, ( mouseX - xOffset ) / scale, ( mouseY - yOffset ) / scale, color[ mode ] );
+						// broadcast
+						var message = new CustomEvent( messageType );
+						message.content = {
+							sender: 'chalkboard-plugin',
+							type: 'draw',
+							timestamp: Date.now() - slideStart,
+							mode,
+							board,
+							fromX: ( lastX - xOffset ) / scale,
+							fromY: ( lastY - yOffset ) / scale,
+							toX: ( mouseX - xOffset ) / scale,
+							toY: ( mouseY - yOffset ) / scale,
+							color: color[ mode ]
+						};
+						document.dispatchEvent( message );
+					}
 					lastX = mouseX;
 					lastY = mouseY;
 				} else {
@@ -1756,7 +1953,6 @@ const initChalkboard = function ( Reveal ) {
 					};
 					document.dispatchEvent( message );
 				}
-
 			}
 		} );
 
@@ -1828,11 +2024,13 @@ const initChalkboard = function ( Reveal ) {
 			slideStart = Date.now() - getSlideDuration();
 			slideIndices = Reveal.getIndices();
 			closeChalkboard();
-			board = 0;
 			clearCanvas( 0 );
 			clearCanvas( 1 );
 			if ( !playback ) {
-				slidechangeTimeout = setTimeout( startPlayback, transition, getSlideDuration(), 0 );
+				// AICAMPUS PATCH: sofort re-rendern statt nach der
+				// Transition (800ms) – Zeichnungen direkt sichtbar und
+				// sofort weiter gezeichnet werden kann.
+				startPlayback( getSlideDuration(), 0 );
 			}
 			if ( Reveal.isAutoSliding() ) {
 				var event = new CustomEvent( 'startplayback' );
@@ -1848,7 +2046,6 @@ const initChalkboard = function ( Reveal ) {
 			slideStart = Date.now() - getSlideDuration();
 			slideIndices = Reveal.getIndices();
 			closeChalkboard();
-			board = 0;
 			clearCanvas( 0 );
 			clearCanvas( 1 );
 			if ( Reveal.isAutoSliding() ) {
@@ -1868,7 +2065,6 @@ const initChalkboard = function ( Reveal ) {
 			slideStart = Date.now() - getSlideDuration();
 			slideIndices = Reveal.getIndices();
 			closeChalkboard();
-			board = 0;
 			clearCanvas( 0 );
 			clearCanvas( 1 );
 			if ( Reveal.isAutoSliding() ) {
@@ -1982,19 +2178,19 @@ const initChalkboard = function ( Reveal ) {
 	}
 
 	function clear() {
-		if ( !readOnly ) {
-			clearSlide();
-			// broadcast
-			var message = new CustomEvent( messageType );
-			message.content = {
-				sender: 'chalkboard-plugin',
-				type: 'clear',
-				timestamp: Date.now() - slideStart,
-				mode,
-				board
-			};
-			document.dispatchEvent( message );
-		}
+		// readOnly (Laser-Modus) blockiert NUR die Zeichen-Eingaben; DEL
+		// recordet ein rückgängig machbares "clear"-Event (Strg+Z).
+		clearSlide();
+		// broadcast
+		var message = new CustomEvent( messageType );
+		message.content = {
+			sender: 'chalkboard-plugin',
+			type: 'clear',
+			timestamp: Date.now() - slideStart,
+			mode,
+			board
+		};
+		document.dispatchEvent( message );
 	};
 
 	function colorIndex( idx ) {
@@ -2060,7 +2256,7 @@ const initChalkboard = function ( Reveal ) {
 
 	function resetStorage( force ) {
 		// AICAMPUS PATCH: wie bei resetSlide — KeyboardEvent ist truthy.
-		var ok = force === true || confirm( "Please confirm to delete all chalkboard drawings!" );
+		var ok = force === true || force === 'remote' || confirm( liveActive() ? "ALLE Zeichnungen aller Folien löschen? Gilt für alle Tutoren und Studierende und kann nicht rückgängig gemacht werden!" : "Please confirm to delete all chalkboard drawings!" );
 		if ( ok ) {
 			stopPlayback();
 			slideStart = Date.now();
@@ -2085,6 +2281,7 @@ const initChalkboard = function ( Reveal ) {
 			if ( config.storage ) {
 				sessionStorage.setItem( config.storage, null )
 			}
+			if ( liveActive() && force !== 'remote' ) window.aicampusLive.onResetAll(); // AICAMPUS PATCH
 			// broadcast
 			var message = new CustomEvent( messageType );
 			message.content = {
@@ -2099,8 +2296,58 @@ const initChalkboard = function ( Reveal ) {
 		}
 	};
 
+	// AICAMPUS PATCH (Live-Notizen): Op eines anderen Tutors anwenden (der
+	// Aufrufer löst slide_uid → h/v auf). op: {kind, mode, h, v, f, events, sids}
+	// bzw. {kind:'reset_all'}. Schreibt in `storage` (jede Folie) und zeichnet
+	// nur, wenn es die aktuelle Folie betrifft.
+	function applyRemote( op ) {
+		if ( op.kind === 'reset_all' ) {
+			resetStorage( 'remote' );
+			return;
+		}
+		var indices = { h: op.h, v: op.v, f: op.f };
+		var sd = getSlideData( indices, op.mode );
+		// Whiteboard (mode 1) ist global → betrifft immer die aktuelle Ansicht; op.f = Seite
+		var current = op.mode === 1 || ( slideIndices.h === op.h && slideIndices.v === op.v && slideIndices.f === op.f );
+		if ( op.kind === 'append' ) {
+			var t = sd.events.length ? sd.events[ sd.events.length - 1 ].time : 0;
+			op.events.forEach( function ( e ) {
+				e.time = Math.max( t + 1, e.time || 0 );
+				t = e.time;
+				sd.events.push( e );
+			} );
+			sd.duration = Math.max( sd.duration, t + 1 );
+			if ( current ) {
+				if ( op.events.some( function ( e ) { return e.type === 'clear'; } ) ) {
+					replayCurrent();
+				} else {
+					op.events.forEach( function ( e ) {
+						if ( !( op.mode == 1 && ( e.board || 0 ) !== board ) ) playEvent( op.mode, e, sd.duration );
+					} );
+				}
+			}
+		} else if ( op.kind === 'replace' ) {
+			// kompletter Zeilen-Ersatz (Resync nach Gap/Reconnect)
+			var fresh = op.events.map( function ( e, i ) { e.time = i; return e; } );
+			// Whiteboard: nur die Seite op.f ersetzen, andere Seiten bleiben
+			sd.events = op.mode === 1 ? sd.events.filter( function ( e ) { return ( e.board || 0 ) !== op.f; } ).concat( fresh ) : fresh;
+			sd.duration = Math.max( sd.events.length, sd.duration );
+			if ( current ) replayCurrent();
+		} else if ( op.kind === 'remove' ) {
+			var gone = {};
+			op.sids.forEach( function ( s ) { gone[ s ] = 1; } );
+			sd.events = sd.events.filter( function ( e ) { return !gone[ e.sid ]; } );
+			if ( current ) replayCurrent();
+		}
+		storageChanged();
+	}
+
+	this.applyRemote = applyRemote;
+	this.getMode = function () { return mode; };   // AICAMPUS PATCH (Presence)
+	this.getBoard = function () { return board; };
 	this.toggleNotesCanvas = toggleNotesCanvas;
 	this.toggleChalkboard = toggleChalkboard;
+	this.switchBoard = switchBoard;   // AICAMPUS PATCH: Seite wechseln (Pfeiltasten)
 	this.colorIndex = colorIndex;
 	this.colorNext = colorNext;
 	this.colorPrev = colorPrev;

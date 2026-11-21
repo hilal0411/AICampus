@@ -601,6 +601,35 @@
   color: #dc2626;
 }
 
+/* Querverweis auf ein Label, das in einem NICHT freigeschalteten Kapitel
+   liegt (Studierende): kein Link, Präfix + geschlossenes Auge (inline-SVG
+   aus markdown-renderer.js), Hover-Title „Inhalt noch nicht freigegeben“. */
+.aicampus-xref-locked {
+  color: #9ca3af;
+  white-space: nowrap;
+}
+
+.aicampus-xref-locked-eye {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  vertical-align: -0.12em;
+  margin-left: 0.2em;
+}
+
+/* @task:-Karte im Lock-Zustand (nicht freigeschaltet): Augen-Icon VOR dem
+   (ausgegrauten, nicht klickbaren) Titel; Abstand von links nach rechts. */
+.aicampus-taskbox-locked .aicampus-taskbox-title-locked {
+  color: #9ca3af;
+  display: inline-flex;
+  align-items: center;
+}
+
+.aicampus-taskbox-locked .aicampus-xref-locked-eye {
+  margin-left: 0;
+  margin-right: 0.4em;
+}
+
 /* Aufgaben-Boxen: @task:{id}-Referenzen in Skript & Aufgabenstellung */
 .aicampus-taskbox {
   display: flex;
@@ -640,6 +669,12 @@
 
 .aicampus-callbox-icon {
   font-size: 1.1rem;
+}
+
+/* Kopf-Title als einzelnes Flex-Item: min-width 0 → darf schrumpfen/wrappen,
+   inline-Mathe darin fließt mit dem Text (Baseline) mit. */
+.aicampus-callbox-title {
+  min-width: 0;
 }
 
 .aicampus-callbox-body {
@@ -862,8 +897,20 @@
   border-radius: 0.75rem;
   /* Clipped: die innere weiße Fläche hätte sonst scharfe Ecken, die die
      abgerundete Kontur überdecken. */
-  overflow: hidden;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+   overflow: hidden;
+   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+/* Pin-Button: immer oben rechts in der Ecke des Panels (alle Ansichten).
+   Nur Desktop (wie die Anheft-Funktion selbst). */
+#dm-pin-btn {
+  position: absolute;
+  /* vertikal in der 56px (h-14) Top-Bar zentriert: (56 - 28) / 2 */
+  top: 14px;
+  right: 12px;
+  z-index: 45;
+}
+@media (max-width: 639.98px) {
+  #dm-pin-btn { display: none; }
 }
 /* Angehefteter Modus (Stecknadel-Button, nur Desktop): fix an die
    rechte untere Ecke, nur die linke obere Ecke gerundet. Breite/Höhe
@@ -890,6 +937,12 @@
 .dm-panel.dm-pinned.narrow:not(.mobile-viewing) #dm-list-pane {
   width: 100%;
   border-right: none;
+}
+/* In der schmalen Listen-Ansicht steht der Pin-Button über dem Listen-
+   Header → Ecke wieder frei lassen. In der Weit-Ansicht steht er über dem
+   Verlauf, da bleibt der Header symmetrisch (px-3). */
+.dm-panel.dm-pinned.narrow:not(.mobile-viewing) .dm-list-header {
+  padding-right: 3rem;
 }
 #dm-resize {
   display: none;
@@ -949,6 +1002,14 @@
 .dm-panel .dm-scroll::-webkit-scrollbar-thumb {
   background: rgba(0, 0, 0, 0.25);
   border-radius: 9999px;
+}
+
+/* Reaktions-Leiste (Forum + DM): bei Message-Hover oben rechts an der
+   Nachricht eingeblendet (Tailwind-Group im Markup); "force-visible"
+   wird auf Touch-Geräten (kein Hover) per Nachricht-Tap toggelt. */
+.react-bar.force-visible {
+  opacity: 1 !important;
+  pointer-events: auto !important;
 }
 /* DM-Eingabefeld: ab der Auto-Grow-Obergrenze (120px) scrollt es —
    schlichte, dünne Scrollbar wie bei den Skript-Fragen. */
@@ -1362,3 +1423,42 @@ a.aicampus-xref {
 .cm-ta-box { color: #0f766e; font-weight: 600; }  /* @startbox/@endbox */
 .cm-ta-label { color: #7c3aed; }   /* {#typ:label} u. ä. */
 .cm-ta-ref { color: #2563eb; }     /* @typ:label */
+
+/* Filter-Chips (Facetten-Filter, initialisiert per task-filter.js) */
+.filter-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.filter-chip-label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #374151;
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.filter-chip {
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #4b5563;
+  font-size: 0.8125rem;
+  line-height: 1;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.filter-chip:hover {
+  border-color: #9ca3af;
+  background: #f9fafb;
+}
+.filter-chip.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+.filter-chip.active:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}

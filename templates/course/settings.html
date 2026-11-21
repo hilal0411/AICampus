@@ -14,6 +14,12 @@
       <button onclick="showSettingsTab('import')" class="settings-tab w-full text-left px-4 py-3 rounded-lg text-gray-600 hover:bg-blue-100 transition" data-tab="import">
         📦 Kurs-Material Import
       </button>
+      <button onclick="showSettingsTab('export')" class="settings-tab w-full text-left px-4 py-3 rounded-lg text-gray-600 hover:bg-blue-100 transition" data-tab="export">
+        📤 AICampus Export
+      </button>
+      <button onclick="showSettingsTab('aicampus-import')" class="settings-tab w-full text-left px-4 py-3 rounded-lg text-gray-600 hover:bg-blue-100 transition" data-tab="aicampus-import">
+        📥 AICampus Import
+      </button>
       <button onclick="showSettingsTab('compute')" class="settings-tab w-full text-left px-4 py-3 rounded-lg text-gray-600 hover:bg-blue-100 transition" data-tab="compute">
         💻 Compute / Workspace
       </button>
@@ -38,10 +44,10 @@
           </div>
 
           <div>
-            <label for="settings-semester" class="block text-sm font-medium text-gray-700 mb-1">Semester</label>
-            <input id="settings-semester" type="text"
+            <label for="settings-short-info" class="block text-sm font-medium text-gray-700 mb-1">Kurzbeschreibung</label>
+            <input id="settings-short-info" type="text"
                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                   value="{{ course.semester }}" maxlength="50" placeholder="z.B. WS 2025/26">
+                   value="{{ course.short_info }}" maxlength="50" placeholder="z.B. WS 2025/26 oder Modulnummer (optional)">
           </div>
 
           <div>
@@ -49,6 +55,18 @@
             <textarea id="settings-description" rows="4"
                       class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
                       maxlength="2000">{{ course.description }}</textarea>
+          </div>
+
+          <div>
+            <label for="settings-teaser" class="block text-sm font-medium text-gray-700 mb-1">Teaser-Medium <span class="text-gray-400 font-normal">(optional)</span></label>
+            <select id="settings-teaser"
+                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none">
+              <option value="">— kein Teaser —</option>
+            </select>
+            <div id="teaser-preview" class="mt-2"></div>
+            <p class="text-xs text-gray-400 mt-1">
+              Wird auf dem Dashboard (Kurs-Karte) und der Einladungsseite angezeigt.
+            </p>
           </div>
 
           <div class="flex justify-end pt-2">
@@ -201,6 +219,73 @@
       </div>
     </div>
 
+    <!-- Sokratische Hints -->
+    <div class="card p-4 mt-4">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+        <h3 class="font-semibold text-gray-800">Sokratische Hints</h3>
+        <span class="text-xs text-gray-400">LLM-Hinweise bei der Aufgabenbearbeitung (nur dieser Kurs)</span>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-hint-kpi-hints" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Anfragen (Fenster)</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-hint-kpi-students" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Aktive Studierende</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-hint-kpi-tasks" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Aufgaben mit Hints</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-hint-kpi-errors" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Fehler</div>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div>
+          <h4 class="text-sm font-medium text-gray-600 mb-2">Hints pro Tag</h4>
+          <div class="h-56 relative"><canvas id="ca-hint-daily-chart"></canvas></div>
+        </div>
+        <div>
+          <h4 class="text-sm font-medium text-gray-600 mb-2">Top-Aufgaben</h4>
+          <div id="ca-hint-top-tasks" class="overflow-x-auto"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Handschrift → LaTeX -->
+    <div class="card p-4 mt-4">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+        <h3 class="font-semibold text-gray-800">Handschrift → LaTeX</h3>
+        <span class="text-xs text-gray-400">Foto-/Zeichnung-Konvertierung (nur Metadaten)</span>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-hw-kpi-calls" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Konvertierungen (Fenster)</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-hw-kpi-users" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Aktive User</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-hw-kpi-source" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Foto / Zeichen</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-hw-kpi-errors" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Fehlgeschlagen</div>
+        </div>
+      </div>
+      <div class="bg-gray-50 rounded-lg p-4">
+        <div class="text-xs text-gray-500">Text-Abgaben mit Handschrift</div>
+        <div id="ca-hw-adoption" class="text-2xl font-bold text-gray-900 mt-1">–</div>
+        <div class="text-xs text-gray-400 mt-1">Abgaben im Fenster mit ≥1 erfolgreicher Konvertierung</div>
+      </div>
+    </div>
+
     <!-- Chart.js (MIT) — lokal gespiegelt -->
     <script src="{{ asset('vendor/chart.umd.js') }}"></script>
   </div>
@@ -215,6 +300,36 @@
           details[data-sec] .imp-chevron { transition: transform 0.2s ease; }
           details[data-sec][open] .imp-chevron { transform: rotate(180deg); }
         </style>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab: AICampus Export (Kurs-Materialien als ZIP) -->
+  <div id="settings-tab-export" class="settings-panel hidden">
+    <div class="max-w-4xl">
+      <div class="card py-6">
+        <h3 class="text-sm font-semibold text-gray-700">Kurs-Materialien exportieren</h3>
+        <p class="text-xs text-gray-400 mt-1 mb-4">
+          Erzeugt eine ZIP-Datei mit human-readable JSON + Dateien (Skript-Kapitel,
+          Slides, Übungsaufgaben, Medien, Quellen). Die ZIP kann über „AICampus
+          Import" in einen anderen Kurs importiert werden.
+        </p>
+        <div id="export-root" class="text-sm text-gray-400">Lädt…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab: AICampus Import (ZIP aus AICampus-Export) -->
+  <div id="settings-tab-aicampus-import" class="settings-panel hidden">
+    <div class="max-w-4xl">
+      <div class="card py-6">
+        <h3 class="text-sm font-semibold text-gray-700">Kurs-Materialien importieren</h3>
+        <p class="text-xs text-gray-400 mt-1 mb-4">
+          Lädt eine ZIP aus dem „AICampus Export" eines anderen Kurses hoch und
+          importiert die ausgewählten Inhalte in diesen Kurs. Bestehende Inhalte
+          bleiben erhalten (neue Inhalte werden ans Ende der Reihenfolge angehängt).
+        </p>
+        <div id="import-transfer-root"></div>
       </div>
     </div>
   </div>
@@ -353,7 +468,7 @@
 
   <script>
   function showSettingsTab(tab) {
-    if (tab !== 'settings' && tab !== 'analytics' && tab !== 'import' && tab !== 'compute' && tab !== 'trash') tab = 'settings';
+    if (!['settings', 'analytics', 'import', 'export', 'aicampus-import', 'compute', 'trash'].includes(tab)) tab = 'settings';
     document.querySelectorAll('.settings-panel').forEach((el) => el.classList.add('hidden'));
     document.getElementById('settings-tab-' + tab).classList.remove('hidden');
 
@@ -369,6 +484,10 @@
     // Analytics: Daten vom Server laden
     if (tab === 'analytics') loadCourseAnalytics();
 
+    // AICampus Export/Import: Daten beim ersten Öffnen laden
+    if (tab === 'export' && window.atExportEnsure) window.atExportEnsure();
+    if (tab === 'aicampus-import' && window.atImportEnsure) window.atImportEnsure();
+
     history.replaceState(null, '', tab === 'settings' ? location.pathname : '#' + tab);
   }
 
@@ -377,6 +496,13 @@
   let caFbDailyChart = null;
   let caFbAttemptsChart = null;
   let caFbScatterChart = null;
+  let caHintDailyChart = null;
+
+  function caEsc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
+  }
 
   // Fehlerbalken (Whiskers) für Chart.js — nutzt dataset.errorBars = [±Werte]
   const caErrorBarPlugin = {
@@ -585,6 +711,59 @@
         },
       },
     });
+
+    // Sokratische Hints
+    const hint = data.hints || {};
+    document.getElementById('ca-hint-kpi-hints').textContent = hint.hints ?? 0;
+    document.getElementById('ca-hint-kpi-students').textContent = hint.students ?? 0;
+    document.getElementById('ca-hint-kpi-tasks').textContent = hint.tasks ?? 0;
+    document.getElementById('ca-hint-kpi-errors').textContent = hint.errors ?? 0;
+    const hintDailyCanvas = document.getElementById('ca-hint-daily-chart');
+    if (caHintDailyChart) caHintDailyChart.destroy();
+    caHintDailyChart = new Chart(hintDailyCanvas, {
+      type: 'bar',
+      data: {
+        labels: (hint.daily || []).map(d => d.date.slice(5).replace('-', '.')),
+        datasets: [{
+          label: 'Hints',
+          data: (hint.daily || []).map(d => d.count),
+          backgroundColor: 'rgba(245, 158, 11, 0.55)',
+          hoverBackgroundColor: 'rgba(245, 158, 11, 0.8)',
+          borderRadius: 2,
+        }],
+      },
+      options: {
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, ticks: { stepSize: 1 } },
+          x: { grid: { display: false } },
+        },
+      },
+    });
+    const hintTopEl = document.getElementById('ca-hint-top-tasks');
+    if (!hint.top_tasks || !hint.top_tasks.length) {
+      hintTopEl.innerHTML = '<div class="text-center py-4 text-gray-400 text-xs">Keine Hints im gewählten Zeitraum.</div>';
+    } else {
+      const hintTotal = hint.top_tasks.reduce((s, r) => s + r.count, 0);
+      hintTopEl.innerHTML = `<table class="w-full border-collapse">
+        <tr class="bg-gray-100">${['Aufgabe', 'Hints', 'Studenten'].map(h => `<th class="text-left py-2 px-3 text-sm font-semibold">${h}</th>`).join('')}</tr>
+        ${hint.top_tasks.map(r => `<tr class="hover:bg-gray-50 border-t">
+          <td class="py-2 px-3 text-sm font-medium">${caEsc(r.title)}</td>
+          <td class="py-2 px-3 text-sm text-center">${r.count} <span class="text-gray-400 text-xs">(${hintTotal ? Math.round(r.count / hintTotal * 100) : 0}%)</span></td>
+          <td class="py-2 px-3 text-sm text-center">${r.students}</td>
+        </tr>`).join('')}
+      </table>`;
+    }
+
+    // Handschrift → LaTeX
+    const hw = data.handwriting || {};
+    document.getElementById('ca-hw-kpi-calls').textContent = hw.calls ?? 0;
+    document.getElementById('ca-hw-kpi-users').textContent = hw.users ?? 0;
+    document.getElementById('ca-hw-kpi-source').textContent = `${hw.photo ?? 0} / ${hw.draw ?? 0}`;
+    document.getElementById('ca-hw-kpi-errors').textContent = hw.errors ?? 0;
+    document.getElementById('ca-hw-adoption').textContent =
+      hw.adoption_pct == null ? '–' : `${hw.subs_with_handwriting ?? 0} von ${hw.text_submissions ?? 0} (${hw.adoption_pct} %)`;
   }
   showSettingsTab(location.hash.slice(1));
   </script>
@@ -594,8 +773,10 @@
     e.preventDefault();
 
     const name = document.getElementById('settings-name').value.trim();
-    const semester = document.getElementById('settings-semester').value.trim();
+    const shortInfo = document.getElementById('settings-short-info').value.trim();
     const description = document.getElementById('settings-description').value.trim();
+    const teaserSel = document.getElementById('settings-teaser');
+    const teaserMediaId = teaserSel && teaserSel.value !== '' ? parseInt(teaserSel.value, 10) : null;
 
     if (!name) {
       showToast('Titel darf nicht leer sein.', 'error');
@@ -609,8 +790,9 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name,
-          semester: semester,
+          short_info: shortInfo,
           description: description,
+          teaser_media_id: teaserMediaId,
         }),
       });
 
@@ -624,13 +806,57 @@
       const h1El = document.getElementById('course-name');
       const pEl = document.getElementById('course-subtitle');
       if (h1El) h1El.textContent = name;
-      if (pEl) pEl.textContent = semester + (description ? ' — ' + description : '');
+      if (pEl) pEl.textContent = [shortInfo, description].filter(Boolean).join(' — ');
 
       showToast(data.message || 'Kurs aktualisiert.', 'success');
     } catch (err) {
       showToast('Fehler: ' + err.message, 'error');
     }
   });
+
+  // ─── Teaser-Medium: Auswahl aus den Kurs-Medien befüllen ─────────
+  const teaserMediaMap = {}; // media_id → {url, mime_type, media_type}
+  const courseTeaserMediaId = {{ course.teaser_media_id | tojson }};
+
+  function updateTeaserPreview() {
+    const sel = document.getElementById('settings-teaser');
+    const box = document.getElementById('teaser-preview');
+    if (!sel || !box) return;
+    const m = teaserMediaMap[sel.value];
+    const frame = 'w-full aspect-video object-cover rounded-lg bg-gray-100';
+    if (!m) { box.innerHTML = ''; return; }
+    if (m.mime_type && m.mime_type.startsWith('video/')) {
+      box.innerHTML = `<video src="${m.url}" muted loop playsinline autoplay class="${frame}"></video>`;
+    } else if (m.media_type === 'applet') {
+      box.innerHTML = `<iframe src="${m.url}" sandbox="allow-scripts" title="Teaser-Vorschau" class="w-full aspect-video border rounded-lg bg-white"></iframe>`;
+    } else {
+      box.innerHTML = `<img src="${m.url}" alt="" class="${frame}">`;
+    }
+  }
+
+  async function loadTeaserOptions() {
+    const sel = document.getElementById('settings-teaser');
+    if (!sel) return;
+    sel.addEventListener('change', updateTeaserPreview);
+    try {
+      const res = await fetch('/api/courses/' + courseId + '/media', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const payload = await res.json();
+      const items = Array.isArray(payload) ? payload : (payload.items || []);
+      for (const m of items) {
+        const icon = m.mime_type && m.mime_type.startsWith('video/') ? '▶'
+          : m.media_type === 'applet' ? '⚙️' : '🖼';
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = icon + ' ' + (m.title || ('Medium #' + m.id));
+        sel.appendChild(opt);
+        teaserMediaMap[m.id] = { url: m.url, mime_type: m.mime_type, media_type: m.media_type };
+      }
+      if (courseTeaserMediaId) sel.value = String(courseTeaserMediaId);
+    } catch (err) { /* Teaser-Auswahl ist optional */ }
+    updateTeaserPreview();
+  }
+  loadTeaserOptions();
 
   // ─── Papierkorb: Item wiederherstellen ──────────────────────────
   async function restoreTrashItem(kind, id, btn) {
@@ -3173,9 +3399,9 @@
                     class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"></textarea>
         </div>
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">Semester <span class="text-red-500">*</span></label>
-          <input type="text" id="duplicate-course-semester" placeholder="WS 2025/26"
-                 class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+          <label class="block text-sm font-medium text-gray-700 mb-1">Kurzbeschreibung</label>
+          <input type="text" id="duplicate-course-short-info" placeholder="z.B. WS 2025/26 oder Modulnummer (optional)"
+                 maxlength="50" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
         </div>
       </div>
 
@@ -3191,13 +3417,13 @@
   const duplicateDefaults = {
     name: {{ course.name | tojson }},
     description: {{ course.description | tojson }},
-    semester: {{ course.semester | tojson }},
+    short_info: {{ course.short_info | tojson }},
   };
 
   function showDuplicateCourseModal() {
     document.getElementById('duplicate-course-name').value = duplicateDefaults.name + ' (Kopie)';
     document.getElementById('duplicate-course-desc').value = duplicateDefaults.description;
-    document.getElementById('duplicate-course-semester').value = duplicateDefaults.semester;
+    document.getElementById('duplicate-course-short-info').value = duplicateDefaults.short_info;
     document.getElementById('duplicate-course-modal').classList.remove('hidden');
   }
 
@@ -3205,16 +3431,16 @@
     document.getElementById('duplicate-course-modal').classList.add('hidden');
     document.getElementById('duplicate-course-name').value = '';
     document.getElementById('duplicate-course-desc').value = '';
-    document.getElementById('duplicate-course-semester').value = '';
+    document.getElementById('duplicate-course-short-info').value = '';
   }
 
   async function duplicateCourse() {
     const name = document.getElementById('duplicate-course-name').value.trim();
     const description = document.getElementById('duplicate-course-desc').value.trim();
-    const semester = document.getElementById('duplicate-course-semester').value.trim();
+    const shortInfo = document.getElementById('duplicate-course-short-info').value.trim();
 
-    if (!name || !semester) {
-      showToast('Name und Semester sind erforderlich.', 'error');
+    if (!name) {
+      showToast('Kursname ist erforderlich.', 'error');
       return;
     }
 
@@ -3223,7 +3449,7 @@
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description, semester }),
+        body: JSON.stringify({ name, description, short_info: shortInfo }),
       });
 
       const data = await res.json();
@@ -3281,5 +3507,373 @@
       showToast('Fehler: ' + err.message, 'error');
     }
   }
+  </script>
+
+  <script>
+  // ─── AICampus Export / Import (Kurs-Materialien als ZIP) ─────────
+  (function () {
+    'use strict';
+
+    const API = '/api/courses/' + courseId + '/transfer';
+    const SECTION_ORDER = ['script', 'slides', 'tasks', 'media', 'references'];
+    const SECTION_META = {
+      script:     { icon: '📖', label: 'Skript-Kapitel' },
+      slides:     { icon: '📽️', label: 'Slides' },
+      tasks:      { icon: '🧩', label: 'Übungsaufgaben' },
+      media:      { icon: '🖼️', label: 'Medien' },
+      references: { icon: '📚', label: 'Quellen' },
+    };
+    // media used_by-Typ → Sektions-Key (für „Nur verwendete auswählen")
+    const MEDIA_KEYMAP = { task: 'tasks', slide_deck: 'slides', script_section: 'script' };
+
+    function esc(s) {
+      const d = document.createElement('div');
+      d.textContent = s == null ? '' : String(s);
+      return d.innerHTML;
+    }
+    function escAttr(s) { return esc(s).replace(/"/g, '&quot;'); }
+    function fmtBytes(n) {
+      if (n == null) return '';
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      return (n / 1024 / 1024).toFixed(1) + ' MB';
+    }
+
+    // ─── Widget: Sektions-Checkbox-Ansicht (Export & Import geteilt) ──
+    // mode: 'export' | 'import'
+    function makeWidget(rootId, mode) {
+      const root = document.getElementById(rootId);
+      let data = null;        // {sections: {key: [items]}}
+      let token = null;       // import: Staging-Token
+      let manifest = null;    // import: {version, source_course_name, …}
+      let report = null;      // import: letzter Import-Report
+      let selected = {};      // key → Set von Item-IDs (als String gespeichert)
+      let open = {};          // key → bool
+      let busy = false;
+      let loaded = false;
+
+      function selSet(key) {
+        if (!selected[key]) selected[key] = new Set();
+        return selected[key];
+      }
+      function initFromPreview(preview) {
+        data = preview;
+        selected = {}; open = {};
+        for (const key of SECTION_ORDER) {
+          open[key] = true;
+          const s = selSet(key);
+          for (const it of (data.sections[key] || [])) if (it.checked) s.add(String(it.id));
+        }
+      }
+      function totalSelected() {
+        return SECTION_ORDER.reduce((n, k) => n + selected[k].size, 0);
+      }
+
+      // Zähler/Buttons ohne kompletten Re-Render aktualisieren (behält Scroll-Position)
+      function refreshMeta() {
+        if (!data) return;
+        for (const key of SECTION_ORDER) {
+          const det = root.querySelector('details[data-sec="' + key + '"]');
+          if (!det) continue;
+          const cnt = det.querySelector('.at-count');
+          if (cnt) cnt.textContent = '(' + selSet(key).size + '/' + (data.sections[key] || []).length + ')';
+        }
+        const tot = root.querySelector('.at-total');
+        if (tot) {
+          const mediaBytes = (data.sections.media || [])
+            .filter(it => selSet('media').has(String(it.id)))
+            .reduce((sum, it) => sum + (it.size || 0), 0);
+          tot.textContent = totalSelected() + ' Inhalte ausgewählt' +
+            (mediaBytes ? ' · Medien: ' + fmtBytes(mediaBytes) : '');
+        }
+        const btn = root.querySelector('.at-action');
+        if (btn) {
+          btn.disabled = busy || !totalSelected();
+          const nc = btn.querySelector('.at-ncount');
+          if (nc) nc.textContent = totalSelected();
+        }
+      }
+      function syncSelall(key) {
+        const det = root.querySelector('details[data-sec="' + key + '"]');
+        const sa = det && det.querySelector('.at-selall');
+        if (!sa) return;
+        const n = selSet(key).size, m = (data.sections[key] || []).length;
+        sa.checked = m > 0 && n === m;
+        sa.indeterminate = n > 0 && n < m;
+      }
+      // Medium wird in mind. einem aktuell ausgewählten Inhalt referenziert
+      function mediaUsedInSelected(it) {
+        const ub = it.used_by || {};
+        return Object.keys(MEDIA_KEYMAP).some(ty =>
+          (ub[ty] || []).some(id => selSet(MEDIA_KEYMAP[ty]).has(String(id))));
+      }
+
+      function itemRow(key, it) {
+        const id = String(it.id);
+        const checked = selected[key].has(id) ? 'checked' : '';
+        let badge = '';
+        if (key === 'media') {
+          badge = it.usage_count > 0
+            ? '<span class="text-xs px-1.5 py-0.5 rounded bg-green-100 text-green-700 shrink-0">verwendet ×' + it.usage_count + '</span>'
+            : '<span class="text-xs px-1.5 py-0.5 rounded bg-gray-100 text-gray-500 shrink-0">nicht verwendet</span>';
+          if (it.file_present === false) badge += ' <span class="text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700 shrink-0">Datei fehlt</span>';
+        } else if (key === 'tasks') {
+          badge = '<span class="text-xs text-gray-400 shrink-0">' + esc(it.type || '') + '</span>';
+        } else if (key === 'references') {
+          badge = it.key ? '<code class="text-xs text-gray-500 shrink-0">' + esc(it.key) + '</code>' : '';
+        }
+        const size = (key === 'media' && it.size) ? '<span class="text-xs text-gray-400 shrink-0">' + fmtBytes(it.size) + '</span>' : '';
+        return '<label class="flex items-center gap-2 px-3 py-1.5 hover:bg-gray-50 cursor-pointer">' +
+          '<input type="checkbox" class="at-item" data-sec="' + key + '" data-id="' + escAttr(id) + '" ' + checked + '>' +
+          '<span class="truncate text-sm text-gray-700 flex-1">' + esc(it.title) + '</span>' +
+          badge + size +
+          '</label>';
+      }
+
+      function sectionBlock(key) {
+        const meta = SECTION_META[key];
+        const items = data.sections[key] || [];
+        const s = selSet(key);
+        const allChecked = items.length > 0 && items.every(it => s.has(String(it.id)));
+        let extra = '';
+        if (key === 'media' && items.length) {
+          extra = '<button type="button" class="at-usedonly text-xs px-2 py-0.5 rounded border border-gray-300 text-gray-600 hover:bg-gray-100 transition" title="Nur Medien auswählen, die in den aktuell ausgewählten Kapiteln, Foliensätzen oder Aufgaben referenziert werden">Nur verwendete auswählen</button>';
+        }
+        const rows = items.length
+          ? items.map(it => itemRow(key, it)).join('')
+          : '<p class="text-sm text-gray-400 px-3 py-2">Keine Inhalte.</p>';
+        return '<details class="border border-gray-200 rounded-lg mb-2" data-sec="' + key + '" ' + (open[key] ? 'open' : '') + '>' +
+          '<summary class="flex items-center gap-2 px-3 py-2 cursor-pointer select-none bg-gray-50 rounded-t-lg">' +
+          '<span class="text-sm">' + meta.icon + '</span>' +
+          '<span class="text-sm font-semibold text-gray-700 flex-1">' + meta.label +
+            ' <span class="text-gray-400 font-normal at-count">(' + s.size + '/' + items.length + ')</span></span>' +
+          extra +
+          '<label class="flex items-center gap-1 text-xs text-gray-500 cursor-pointer">' +
+            '<input type="checkbox" class="at-selall" data-sec="' + key + '" ' + (allChecked ? 'checked' : '') + '> alle</label>' +
+          '</summary>' +
+          '<div class="divide-y divide-gray-100 max-h-80 overflow-y-auto">' + rows + '</div>' +
+          '</details>';
+      }
+
+      function render() {
+        if (!data) return;
+        const n = totalSelected();
+        const mediaBytes = (data.sections.media || [])
+          .filter(it => selected.media.has(String(it.id)))
+          .reduce((sum, it) => sum + (it.size || 0), 0);
+        let action = '';
+        if (mode === 'export') {
+          action = '<div class="flex items-center justify-between pt-3 border-t border-gray-200">' +
+            '<span class="text-xs text-gray-500 at-total">' + n + ' Inhalte ausgewählt' +
+            (mediaBytes ? ' · Medien: ' + fmtBytes(mediaBytes) : '') + '</span>' +
+            '<button type="button" class="at-action bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 transition font-semibold" ' + (busy || !n ? 'disabled' : '') + '>' +
+            (busy ? 'Erzeugt…' : '📤 ZIP exportieren') + '</button></div>';
+        } else {
+          action = '<div class="flex items-center justify-between pt-3 border-t border-gray-200">' +
+            '<button type="button" class="at-newzip text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 transition">ZIP erneut wählen</button>' +
+            '<button type="button" class="at-action bg-green-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-green-700 transition font-semibold" ' + (busy || !n ? 'disabled' : '') + '>' +
+            (busy ? 'Importiert…' : '📥 In Kurs importieren (<span class="at-ncount">' + n + '</span>)') + '</button></div>';
+        }
+        let metaLine = '';
+        if (mode === 'import' && manifest) {
+          metaLine = '<p class="text-xs text-gray-500 mb-3">Quelle: <strong>' + esc(manifest.source_course_name || 'unbekannter Kurs') +
+            '</strong> · Format-Version ' + esc(manifest.version) + '</p>';
+        }
+        root.innerHTML = metaLine + SECTION_ORDER.map(sectionBlock).join('') + action;
+      }
+
+      // ─── Events (Delegation) ──
+      root.addEventListener('click', (e) => {
+        const usedOnly = e.target.closest('.at-usedonly');
+        if (usedOnly) {
+          e.preventDefault();
+          const s = selSet('media');
+          s.clear();
+          for (const it of (data.sections.media || [])) if (mediaUsedInSelected(it)) s.add(String(it.id));
+          for (const cb of root.querySelectorAll('details[data-sec="media"] .at-item')) cb.checked = s.has(String(cb.dataset.id));
+          syncSelall('media');
+          refreshMeta();
+          return;
+        }
+        if (e.target.closest('.at-action')) {
+          if (!busy) (mode === 'export' ? doExport() : doImport());
+          return;
+        }
+        if (e.target.closest('.at-newzip')) resetImport();
+      });
+      root.addEventListener('change', (e) => {
+        const el = e.target;
+        if (el.classList.contains('at-item')) {
+          const s = selSet(el.dataset.sec);
+          if (el.checked) s.add(el.dataset.id); else s.delete(el.dataset.id);
+          syncSelall(el.dataset.sec);
+          refreshMeta();
+        } else if (el.classList.contains('at-selall')) {
+          const key = el.dataset.sec;
+          const s = selSet(key);
+          s.clear();
+          if (el.checked) for (const it of (data.sections[key] || [])) s.add(String(it.id));
+          for (const it of root.querySelectorAll('details[data-sec="' + key + '"] .at-item')) it.checked = el.checked;
+          refreshMeta();
+        } else if (el.classList.contains('at-file') && el.files && el.files[0]) {
+          uploadZip(el.files[0]);
+        }
+      });
+      // Open-Zustand pro Sektion merken
+      root.addEventListener('toggle', (e) => {
+        const d = e.target.closest('details[data-sec]');
+        if (d) open[d.dataset.sec] = d.open;
+      }, true);
+
+      function collection() {
+        const out = {};
+        for (const key of SECTION_ORDER) out[key] = [...selSet(key)];
+        return out;
+      }
+      function setBusy(b) { busy = b; render(); }
+      function showError(msg) {
+        setBusy(false);
+        root.innerHTML = '<p class="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">⚠️ ' + esc(msg) + '</p>' + root.innerHTML;
+      }
+
+      // ─── Export ──
+      async function loadPreview() {
+        setBusy(true);
+        try {
+          const res = await fetch(API + '/export-preview', { credentials: 'same-origin' });
+          let d = {};
+          try { d = await res.json(); } catch (_) {}
+          if (!res.ok) throw new Error(d.detail || 'Fehler (' + res.status + ')');
+          initFromPreview(d);
+          loaded = true;
+          setBusy(false);
+          render();
+        } catch (err) {
+          setBusy(false);
+          root.innerHTML = '<p class="text-sm text-red-600">Fehler beim Laden: ' + esc(err.message) + '</p>';
+        }
+      }
+
+      async function doExport() {
+        setBusy(true);
+        try {
+          const res = await fetch(API + '/export', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(collection()),
+          });
+          if (!res.ok) {
+            let d = {};
+            try { d = await res.json(); } catch (_) {}
+            throw new Error(d.detail || 'Fehler (' + res.status + ')');
+          }
+          const blob = await res.blob();
+          const m = (res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = (m && m[1]) || 'aicampus_export.zip';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+          setBusy(false);
+          showToast('Export erstellt (' + (blob.size / 1024 / 1024).toFixed(1) + ' MB) — Download gestartet.', 'success');
+        } catch (err) {
+          setBusy(false);
+          showError('Export fehlgeschlagen: ' + err.message);
+        }
+      }
+
+      // ─── Import ──
+      function renderUpload() {
+        data = null; token = null; manifest = null;
+        root.innerHTML =
+          '<label class="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-gray-300 rounded-xl py-10 cursor-pointer hover:bg-gray-50 transition">' +
+          '<span class="text-3xl">📥</span>' +
+          '<span class="text-sm font-medium text-gray-700">ZIP-Datei auswählen (aus einem AICampus-Export)</span>' +
+          '<span class="text-xs text-gray-400">max. 500 MB</span>' +
+          '<input type="file" accept=".zip,application/zip" class="at-file hidden">' +
+          '</label>' +
+          (report ? renderReport() : '');
+      }
+
+      function renderReport() {
+        if (!report) return '';
+        const counts = Object.entries(report.imported || {})
+          .filter(([, n]) => n > 0)
+          .map(([k, n]) => SECTION_META[k].label + ': <strong>' + n + '</strong>')
+          .join(' · ');
+        const warns = (report.warnings || []).map(w => '<li>' + esc(w) + '</li>').join('');
+        return '<div class="mt-4 bg-green-50 border border-green-200 rounded-lg px-4 py-3">' +
+          '<p class="text-sm text-green-800 font-medium">✅ Import abgeschlossen — ' + (counts || 'nichts') + '</p>' +
+          (warns ? '<ul class="text-xs text-amber-800 mt-2 list-disc pl-4 space-y-0.5">' + warns + '</ul>' : '') +
+          '</div>';
+      }
+
+      function resetImport() {
+        report = null;
+        renderUpload();
+      }
+
+      async function uploadZip(file) {
+        setBusyQuiet(true);
+        root.innerHTML = '<p class="text-sm text-gray-500 py-6">Lädt „' + esc(file.name) + '“…</p>';
+        try {
+          const fd = new FormData();
+          fd.append('file', file);
+          const res = await fetch(API + '/import-upload', { method: 'POST', credentials: 'same-origin', body: fd });
+          let d = {};
+          try { d = await res.json(); } catch (_) {}
+          if (!res.ok) throw new Error(d.detail || 'Fehler (' + res.status + ')');
+          token = d.token;
+          manifest = d.manifest;
+          report = null;
+          initFromPreview(d.preview);
+          setBusyQuiet(false);
+          render();
+        } catch (err) {
+          setBusyQuiet(false);
+          renderUpload();
+          showError('Upload fehlgeschlagen: ' + err.message);
+        }
+      }
+
+      function setBusyQuiet(b) { busy = b; }
+
+      async function doImport() {
+        setBusy(true);
+        try {
+          const res = await fetch(API + '/import', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.assign({ token: token }, collection())),
+          });
+          let d = {};
+          try { d = await res.json(); } catch (_) {}
+          if (!res.ok) throw new Error(d.detail || 'Fehler (' + res.status + ')');
+          report = d;
+          setBusy(false);
+          renderUpload();
+          showToast('Import abgeschlossen.', 'success');
+        } catch (err) {
+          setBusy(false);
+          showError('Import fehlgeschlagen: ' + err.message);
+        }
+      }
+
+      return {
+        ensureLoaded() {
+          if (loaded || busy) return;
+          if (mode === 'export') loadPreview();
+          else if (!data) renderUpload();
+        },
+      };
+    }
+
+    const exportWidget = makeWidget('export-root', 'export');
+    const importWidget = makeWidget('import-transfer-root', 'import');
+    window.atExportEnsure = () => exportWidget.ensureLoaded();
+    window.atImportEnsure = () => importWidget.ensureLoaded();
+  })();
   </script>
 {% endblock %}

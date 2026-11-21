@@ -339,12 +339,12 @@ def top_pages(days: int, course_id: Optional[int] = None, limit: int = 20) -> li
 def top_courses(days: int, limit: int = 15) -> list[dict[str, Any]]:
     """Beliebteste Kurse (Views + distinct User) im Fenster."""
     sql = (
-        "SELECT pv.course_id, c.name, c.semester, COUNT(*) AS views, "
+        "SELECT pv.course_id, c.name, c.short_info, COUNT(*) AS views, "
         "COUNT(DISTINCT pv.user_id) AS users "
         "FROM page_views pv "
         "JOIN courses c ON c.id = pv.course_id "
         "WHERE pv.created_at >= :since AND pv.course_id IS NOT NULL "
-        "GROUP BY pv.course_id, c.name, c.semester "
+        "GROUP BY pv.course_id, c.name, c.short_info "
         "ORDER BY views DESC LIMIT :limit"
     )
     with Session(engine) as session:
@@ -353,7 +353,7 @@ def top_courses(days: int, limit: int = 15) -> list[dict[str, Any]]:
         {
             "course_id": r[0],
             "name": r[1],
-            "semester": r[2],
+            "short_info": r[2],
             "views": r[3],
             "users": r[4],
         }
@@ -517,6 +517,71 @@ def feedback_performance(days: int, course_id: Optional[int] = None) -> dict[str
     }
 
 
+def hint_usage(days: int, course_id: Optional[int] = None) -> dict[str, Any]:
+    """Sokratische Hints im Fenster: KPIs, tägliche Serie, Top-Aufgaben.
+
+    Fehler = llm_response mit dem Präfix aus api/student.request_hint
+    ("Fehler beim Generieren des Hinweises: …").
+    course_id: nur Aufgaben dieses Kurses.
+    """
+    since = _since(days)
+    course_filter = " AND t.course_id = :course_id" if course_id is not None else ""
+    params: dict[str, Any] = {"since": since}
+    if course_id is not None:
+        params["course_id"] = course_id
+    with Session(engine) as session:
+        row = session.execute(
+            text(
+                "SELECT COUNT(*), COUNT(DISTINCT he.student_id), COUNT(DISTINCT he.task_id), "
+                "COALESCE(SUM(CASE WHEN he.llm_response LIKE 'Fehler beim Generieren%' "
+                "THEN 1 ELSE 0 END), 0) "
+                "FROM hint_exchanges he "
+                "JOIN tasks t ON t.id = he.task_id "
+                "WHERE he.created_at >= :since" + course_filter
+            ),
+            params,
+        ).first()
+        daily = session.execute(
+            text(
+                "SELECT date(he.created_at) AS d, COUNT(*) AS n "
+                "FROM hint_exchanges he "
+                "JOIN tasks t ON t.id = he.task_id "
+                "WHERE he.created_at >= :since" + course_filter + " GROUP BY d"
+            ),
+            params,
+        ).all()
+        top = session.execute(
+            text(
+                "SELECT t.title, COUNT(*) AS n, COUNT(DISTINCT he.student_id) AS students "
+                "FROM hint_exchanges he "
+                "JOIN tasks t ON t.id = he.task_id "
+                "WHERE he.created_at >= :since" + course_filter + " "
+                "GROUP BY t.title ORDER BY n DESC LIMIT 10"
+            ),
+            params,
+        ).all()
+
+    # Tägliche Serie mit 0er auffüllen (wie daily_active_users)
+    counts = {str(r[0]): r[1] for r in daily}
+    out_daily = []
+    today = datetime.now().date()
+    for i in range(days - 1, -1, -1):
+        d = today - timedelta(days=i)
+        out_daily.append({"date": d.isoformat(), "count": counts.get(d.isoformat(), 0)})
+
+    return {
+        "days": days,
+        "hints": row[0] if row else 0,
+        "students": row[1] if row else 0,
+        "tasks": row[2] if row else 0,
+        "errors": int(row[3] or 0) if row else 0,
+        "daily": out_daily,
+        "top_tasks": [
+            {"title": r[0], "count": r[1], "students": r[2]} for r in top
+        ],
+    }
+
+
 def record_mcp_event(
     user_id: int,
     course_id: Optional[int],
@@ -645,6 +710,64 @@ def dm_usage(days: int) -> dict[str, Any]:
         "total_chats": total_chats[0] if total_chats else 0,
         "daily": out_daily,
         "sizes": [{"size": r[0], "chats": r[1]} for r in sizes],
+    }
+
+
+def handwriting_usage(days: int, course_id: Optional[int] = None) -> dict[str, Any]:
+    """Handschrift-→-LaTeX-Nutzung im Fenster: KPIs + Adoption.
+
+    Adoption: Anteil der Text-Einreichungen im Fenster, die mindestens eine
+    erfolgreiche Konvertierung tragen (Begleitforschung).
+    """
+    since = _since(days)
+    conv_course_filter = " AND course_id = :course_id" if course_id is not None else ""
+    task_course_filter = " AND t.course_id = :course_id" if course_id is not None else ""
+    params: dict[str, Any] = {"since": since}
+    if course_id is not None:
+        params["course_id"] = course_id
+    with Session(engine) as session:
+        row = session.execute(
+            text(
+                "SELECT COUNT(*), COUNT(DISTINCT user_id), "
+                "COALESCE(SUM(CASE WHEN source = 'photo' THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN source = 'draw' THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END), 0), "
+                "AVG(latency_ms) "
+                "FROM handwriting_conversions WHERE created_at >= :since" + conv_course_filter
+            ),
+            params,
+        ).first()
+        subs = session.execute(
+            text(
+                "SELECT COUNT(*) FROM submissions s "
+                "JOIN tasks t ON t.id = s.task_id "
+                "WHERE t.task_type = 'TEXT' AND s.submitted_at >= :since" + task_course_filter
+            ),
+            params,
+        ).first()
+        subs_hw = session.execute(
+            text(
+                "SELECT COUNT(DISTINCT h.submission_id) FROM handwriting_conversions h "
+                "JOIN submissions s ON s.id = h.submission_id "
+                "JOIN tasks t ON t.id = s.task_id "
+                "WHERE h.success = 1 AND h.submission_id IS NOT NULL "
+                "AND s.submitted_at >= :since" + task_course_filter
+            ),
+            params,
+        ).first()
+    text_subs = subs[0] if subs else 0
+    subs_hw_n = subs_hw[0] if subs_hw else 0
+    return {
+        "days": days,
+        "calls": row[0] if row else 0,
+        "users": row[1] if row else 0,
+        "photo": int(row[2] or 0) if row else 0,
+        "draw": int(row[3] or 0) if row else 0,
+        "errors": int(row[4] or 0) if row else 0,
+        "avg_latency_ms": int(round(row[5])) if row and row[5] is not None else None,
+        "text_submissions": text_subs,
+        "subs_with_handwriting": subs_hw_n,
+        "adoption_pct": round(subs_hw_n / text_subs * 100) if text_subs else None,
     }
 
 

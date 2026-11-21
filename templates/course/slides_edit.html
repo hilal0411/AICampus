@@ -39,6 +39,8 @@
 <style>:root { {{ slides_theme_css | safe }} }</style>
 <script src="{{ asset('vendor/reveal/reveal.js') }}"></script>
 <script src="{{ asset('js/slides.js') }}"></script>
+<script src="{{ asset('js/slide-notes-print.js') }}"></script>
+<script src="{{ asset('js/deck-access-menu.js') }}"></script>
 {# Highlight-Plugin (Code-Highlighting + data-line-numbers; nutzt das
    global geladene highlight.js aus base.html) #}
 <script src="{{ asset('vendor/reveal/plugin/highlight/aicampus-highlight.js') }}"></script>
@@ -69,40 +71,110 @@
           <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a16.54 16.54 0 0 1 4.1-5.79"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.55 18.55 0 0 1-2.06 3.28"></path><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
           {% endif %}
         </span>
-        {% if material.is_visible %}Für alle Kursteilnehmenden sichtbar{% else %}Versteckt (nur Tutor/PROF){% endif %}
+        {% if material.access == 'notes' %}Für alle Kursteilnehmenden sichtbar, mit Notizen{% elif material.is_visible %}Für alle Kursteilnehmenden sichtbar, ohne Notizen{% else %}Versteckt (nur Tutor/PROF){% endif %}
       </p>
       {% endif %}
     </div>
     <div class="flex gap-2 shrink-0 flex-wrap">
-      <a href="/courses/{{ course.id }}/slides/{{ material.id }}/present"
-         class="text-sm border border-blue-200 bg-blue-50 rounded-lg px-3 py-1.5 text-blue-700 hover:bg-blue-100 transition font-medium">
-        ▶ Präsentieren
-      </a>
+      {# Split-Button: Haupt-Teil = Präsentation ab AKTUELLER Folie
+         (Vorschau-Position); Dropdown = von Beginn / von Beginn mit
+         Speaker-View (?speaker=1 → Present-Seite öffnet die Speaker-
+         Window; Popup-Blocker → dort Ein-Klick-Button). #}
+      <div class="relative inline-flex" id="present-split">
+        <button type="button" id="present-now-btn"
+                data-base="/courses/{{ course.id }}/slides/{{ material.id }}/present"
+                title="Ab der aktuellen Folie präsentieren"
+                class="text-sm border border-blue-200 bg-blue-50 rounded-l-lg px-3 py-1.5 text-blue-700 hover:bg-blue-100 transition font-medium">
+          ▶ Präsentieren
+        </button>
+        <button type="button" id="present-menu-btn" aria-haspopup="true" aria-expanded="false"
+                title="Andere Startpunkte"
+                class="text-sm border border-l-0 border-blue-200 bg-blue-50 rounded-r-lg py-1.5 pl-1 pr-2 text-blue-700 hover:bg-blue-100 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+        </button>
+        <div id="present-menu" class="hidden absolute right-0 top-full mt-1 w-64 bg-white border border-gray-200 rounded-lg shadow-lg py-1 z-50">
+          <button type="button" data-present-start="begin"
+                  class="block w-full text-left px-3 py-1.5 text-sm text-gray-700 hover:bg-blue-50">
+            ▶ Von Beginn
+          </button>
+          <button type="button" data-present-start="begin-speaker"
+                  class="block w-full text-left px-3 py-1.5 text-sm text-gray-700 hover:bg-blue-50">
+            🎤 Von Beginn (mit Speaker-Modus)
+          </button>
+        </div>
+      </div>
       <a href="/courses/{{ course.id }}/slides/{{ material.id }}/present?print-pdf" target="_blank"
          class="text-sm border border-gray-300 rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-50 transition">
         ⬇️ PDF
       </a>
       {% if is_tutor or is_admin %}
-      <button onclick="toggleVisibility()"
-              class="text-sm border border-gray-300 rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-50 transition inline-flex items-center gap-1.5"
-              title="{% if material.is_visible %}Verstecken{% else %}Einblenden{% endif %}">
-        <span class="inline-flex" style="color: {% if material.is_visible %}#9ca3af{% else %}#d1d5db{% endif %}">
-          {% if material.is_visible %}
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-          {% else %}
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a16.54 16.54 0 0 1 4.1-5.79"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.55 18.55 0 0 1-2.06 3.28"></path><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-          {% endif %}
-        </span>
-      </button>
+      <button type="button" data-deck-access data-course="{{ course.id }}" data-deck="{{ material.id }}" data-level="{{ material.access }}"
+              class="text-sm border border-gray-300 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition inline-flex items-center gap-1.5"></button>
       {% endif %}
       {% if is_prof or is_admin %}
       <button onclick="deleteMaterial()" title="Slide-Deck löschen"
-              class="text-sm border border-red-200 rounded-lg px-3 py-1.5 text-red-600 hover:bg-red-50 transition">
+              class="text-sm border border-red-200 bg-red-50 rounded-lg px-3 py-1.5 text-red-600 hover:bg-red-50 transition">
         🗑️
       </button>
       {% endif %}
     </div>
   </div>
+
+  <script>
+  // „Präsentieren"-Split-Button: Haupt-Button startet ab der AKTUELLEN
+  // Folie (Index der eingebetteten Vorschau), das Dropdown ab Folie 1 —
+  // optional mit Speaker-View (?speaker=1).
+  (function () {
+    const wrap = document.getElementById("present-split");
+    if (!wrap) return;
+    const nowBtn = document.getElementById("present-now-btn");
+    const menuBtn = document.getElementById("present-menu-btn");
+    const menu = document.getElementById("present-menu");
+    const base = nowBtn.dataset.base;
+    const currentIdx = () => {
+      try {
+        const i = window.__aicampusPreviewReveal && window.__aicampusPreviewReveal.getIndices();
+        if (i) return i;
+      } catch (e) { /* Vorschau noch nicht bereit */ }
+      return null;
+    };
+    const go = (mode) => {
+      let url = base;
+      if (mode === "current") {
+        const idx = currentIdx();
+        if (idx) url += "#" + "/" + idx.h + (idx.v ? "/" + idx.v : "");
+      } else if (mode === "begin-speaker") {
+        url += "?speaker=1";
+      }
+      window.location.href = url;
+    };
+    const setMenu = (open) => {
+      menu.classList.toggle("hidden", !open);
+      menuBtn.setAttribute("aria-expanded", String(open));
+      if (open) {
+        // Default (CSS right-0): das Menü ragt nach LINKS. Steht die
+        // Button-Gruppe auf schmalen Viewports (Handy) am linken Rand,
+        // wird es dort abgeschnitten → dann an der linken Kante ankeren.
+        // (256px Breite passt in jede Richtung auf jedem Viewport ≥ 272px.)
+        menu.style.left = "";
+        menu.style.right = "";
+        if (menu.getBoundingClientRect().left < 8) {
+          menu.style.left = "0";
+          menu.style.right = "auto";
+        }
+      }
+    };
+    nowBtn.addEventListener("click", () => go("current"));
+    menuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setMenu(menu.classList.contains("hidden"));
+    });
+    menu.querySelectorAll("[data-present-start]").forEach((b) =>
+      b.addEventListener("click", () => { const m = b.dataset.presentStart; setMenu(false); go(m); }));
+    document.addEventListener("click", (e) => { if (!wrap.contains(e.target)) setMenu(false); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") setMenu(false); });
+  })();
+  </script>
 
   {% if is_tutor or is_admin %}
   <!-- ═══ Tutor/PROF: 2-Spalten-Layout (links LLM+Preview, rechts Titel+Editor) ═══
@@ -167,6 +239,17 @@
             <div class="reveal{% if slides_theme.template %} theme-{{ slides_theme.template }}{% endif %}{% if slides_has_logo %} slides-has-logo slides-logo-{{ slides_theme.logo_position }}{% endif %}"
                  id="slide-preview-reveal">
               <div class="slides" id="slide-preview-slides"></div>
+              {# Overview-Button (unten links, spiegelbildlich zu Reveal's
+                 < > Controls unten rechts). Als Kind von .reveal und AUSSERHALB
+                 von .slides → Reveal's Klick-Navigation greift nicht (s. CSS). #}
+              <button type="button" class="slides-overview-btn" title="Folien-Übersicht (Overview) umschalten" aria-label="Folien-Übersicht umschalten">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <rect x="1" y="1" width="6" height="6" rx="1.2"></rect>
+                  <rect x="9" y="1" width="6" height="6" rx="1.2"></rect>
+                  <rect x="1" y="9" width="6" height="6" rx="1.2"></rect>
+                  <rect x="9" y="9" width="6" height="6" rx="1.2"></rect>
+                </svg>
+              </button>
             </div>
             <div id="slide-preview-empty"
                  class="hidden absolute inset-0 flex items-center justify-center p-6 text-center text-gray-400 text-sm leading-relaxed">
@@ -494,6 +577,15 @@
   // destroy() würde eine Instanz treffen, deren initialize() noch läuft.
   // Überholte Renders skippt renderPreviewInner per seq-Check.
   let previewRenderQueue = Promise.resolve();
+  // Inkrementeller Rebuild: saubere Section-HTML (post-Build, VOR Fit und
+  // Reveal → ohne Reveal-Zustand) pro Slide-Signatur aus dem VORHERIGEN
+  // Render. Treffer werden per innerHTML wiederbelebt statt neu geparsed —
+  // spart den KaTeX/Code-Markdown-Aufwand für unveränderte Folien.
+  // Pro Render wird newCache gefüllt und NACH dem Swap ersetzt; ein
+  // überholter Render überschreibt die Map nicht (Signatur-Hits sind
+  // inhaltsgebunden und damit auch mit älteren Einträgen korrekt).
+  let _slideBuildCache = new Map();
+  let _slideFitW = 0, _slideFitH = 0;
   // Inhalt des gerade laufenden Renders (null = keiner): ein
   // gleich-contentiger Render dahinter würde ihn nur überholen und den
   // Position-Restore verlieren (s. renderPreview).
@@ -527,14 +619,83 @@
   // Debug-Hook (Web-Konsole): aktuelle Preview-Instanz für Fehleranalyse
   // (getIndices(), getSlides(), getCurrentSlide()) — s. AGENTS.md Debugging.
   window.__aicampusPreviewReveal = null;
+  // Overview-Button in der Preview: liest die aktuelle Instanz zur Klickzeit
+  // → überlebt die Re-Render-Remounts. blur(): ein fokussierter Button würde
+  // sonst Space (Fragment/Weiter) doppel auslösen — Reveal's Keydown-Filter
+  // schließt Buttons nicht aus.
+  document.querySelector("#slide-preview-reveal .slides-overview-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    e.currentTarget.blur();
+    if (window.__aicampusPreviewReveal) window.__aicampusPreviewReveal.toggleOverview();
+  });
+
+  // Tastatur für die Preview: Die Preview läuft mit keyboard:false (darf
+  // die globalen Tasten für den Markdown-Editor nicht abgreifen) → eigener
+  // Handler. "inEditor" = Fokus in einem editierbaren Element (CodeMirror =
+  // contenteditable): dort müssen Buchstaben/Leerzeichen/Zeilenumbrüche
+  // immer ins Dokument. In der Overview ist das "markierte" Slide das
+  // aktuelle:
+  //  - O öffnet/schließt die Overview (analog Präsentationsmodus), nur
+  //    außerhalb des Editors.
+  //  - Pfeile verschieben das markierte Slide IMMER (auch bei Editor-Fokus):
+  //    Die Slide-Synchronisation kann den Editor fokussieren, und eine
+  //    neutrale Klickfläche zur "Preview-Fokussierung" gibt es nicht (Klick
+  //    auf Slide = navigieren) → ohne Regel müsste man umständlich
+  //    umfokussieren. preventDefault bewegt den Text-Cursor nicht mit.
+  //  - Space/Enter gehen in das markierte Slide (slidechanged → Editor-Jump
+  //    wie gewohnt) — nur außerhalb des Editors.
+  //  - Esc schließt auch aus dem Editor (dort ohnehin ohne Wirkung).
+  document.addEventListener("keydown", (e) => {
+    const inst = window.__aicampusPreviewReveal;
+    if (!inst) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    const inEditor = !!(t && (t.isContentEditable || /INPUT|TEXTAREA/i.test(t.tagName || "")));
+    if (inst.isOverview()) {
+      switch (e.key) {
+        case "ArrowLeft": inst.left(); e.preventDefault(); break;
+        case "ArrowRight": inst.right(); e.preventDefault(); break;
+        case "ArrowUp": inst.up(); e.preventDefault(); break;
+        case "ArrowDown": inst.down(); e.preventDefault(); break;
+        case " ": case "Enter":
+          if (inEditor) return;
+          inst.toggleOverview(); e.preventDefault(); break;
+        case "Escape":
+          inst.toggleOverview(); e.preventDefault(); break;
+        case "o":
+          // O = schalten (analog Präsentationsmodus). Mit Editor-Fokus
+          // wäre es ein Tipp-Buchstabe → dort stattdessen Esc.
+          if (inEditor) return;
+          inst.toggleOverview(); e.preventDefault(); break;
+      }
+      return;
+    }
+    if (e.key === "o" && !inEditor) {
+      inst.toggleOverview();
+      e.preventDefault();
+    }
+  });
   // Verworfen vom slidechanged-Listener: die Wiederherstellung der
   // vorherigen Folie nach einem Re-Render (unten in renderPreview) ist
   // keine bewusste Navigation und darf den Editor nicht springen lassen.
   let pendingSkipSlide = null;
+  // Start-Folie aus der URL (Edit-Link der Präsentation: ?slide=<h>&v=<v>)
+  // → Preview UND Editor öffnen direkt auf dieser Folie.
+  const urlSlideSeed = (() => {
+    const q = new URLSearchParams(window.location.search);
+    const h = parseInt(q.get("slide"), 10);
+    const v = parseInt(q.get("v"), 10);
+    return Number.isFinite(h) && h >= 0
+      ? { h, v: Number.isFinite(v) && v > 0 ? v : 0 }
+      : null;
+  })();
   // Letzte Nutzer-Navigation (vorheriges Deck): Fallback für den
   // Position-Restore, wenn die alte Preview-Instanz schon weg ist, weil
   // der Render, der ihren Index erfasst hat, im Build überholt wurde.
-  let lastViewedIndex = { h: 0, v: 0 };
+  // Beim Erstladen evtl. durch den URL-Seed vorbelegt.
+  let lastViewedIndex = urlSlideSeed
+    ? { h: urlSlideSeed.h, v: urlSlideSeed.v }
+    : { h: 0, v: 0 };
   // Content, zu dem der Editor nach dem Re-Render auf die Zeile der
   // aktuellen Folie ausgerichtet werden soll (LLM-Update). Content-Vergleich
   // statt Boolean, weil der Render, für den die Ausrichtung gedacht ist,
@@ -587,19 +748,10 @@
       let prevIndex = null;
       if (previewReveal) {
         try { prevIndex = previewReveal.getIndices(); } catch (e) { /* ältere Instanz */ }
-        // Vorherige Instanz zurückbauen (Reveal 4: destroy() entfernt die
-        // viewport-Klasse, Inline-Styles und alle Komponenten).
-        try { previewReveal.destroy(); } catch (e) { /* ältere Instanz */ }
-        previewReveal = null;
-        window.__aicampusPreviewReveal = null;
       }
       // Nur der eigene Restore am Ende dieses Renders darf einen Jump
       // unterdrücken — Reste aus überlappenden Renders zurücksetzen.
       pendingSkipSlide = null;
-      previewSlidesEl.innerHTML = "";
-      // Footer am Canvas-Element (wandert nicht mit den Slide-Transitions)
-      if (FOOTER_ENABLED && FOOTER_TEXT) previewSlidesEl.setAttribute("data-footer", FOOTER_TEXT);
-      else previewSlidesEl.removeAttribute("data-footer");
       const slides = await parseSlides(content || "");
       // Zeilen-Mapping für den Editor-Jump (Slide-Wechsel in der Vorschau)
       const lineMap = computeSlideLineMap(content || "");
@@ -607,6 +759,14 @@
       const total = countSlides(slides);
       countEl.textContent = total ? `${total} Folie${total === 1 ? "" : "n"}` : "";
       if (slides.length === 0) {
+        if (previewReveal) {
+          // Vorherige Instanz zurückbauen (Reveal 4: destroy() entfernt die
+          // viewport-Klasse, Inline-Styles und alle Komponenten).
+          try { previewReveal.destroy(); } catch (e) { /* ältere Instanz */ }
+          previewReveal = null;
+          window.__aicampusPreviewReveal = null;
+        }
+        previewSlidesEl.innerHTML = "";
         previewEmptyEl.innerHTML =
           'Noch keine Folien. Trenne Folien durch eine eigene Zeile <code>---</code>.';
         previewEmptyEl.classList.remove("hidden");
@@ -614,23 +774,166 @@
         return;
       }
       previewEmptyEl.classList.add("hidden");
-      for (let i = 0; i < slides.length; i++) {
-        if (seq !== previewSeq) return; // neuerer Render hat übernommen
-        const footer = FOOTER_ENABLED && FOOTER_TEXT ? FOOTER_TEXT : null;
-        // Folien-Position (S-Nummern unlabeled Subfigure-Komplexe):
-        const section = await buildSlideSection(slides[i], footer, { deckId: material.id, h: i });
-        // Nach dem await erneut prüfen: ein während des Baus überholter
-        // Render darf sein Section nicht ins neue DOM hängen (sonst
-        // doppelte Folie).
-        if (seq !== previewSeq) return;
-        previewSlidesEl.appendChild(section);
-      }
-      if (seq !== previewSeq) return;
       // Gleiche Logik-Größe wie die Präsentation: Reveal skaliert das Deck
       // (960 × 960/Ratio) auf die Größe des Preview-Fensters.
       const ratio = (theme && theme.aspect_value) || 16 / 9;
       const W = 960;
       const H = Math.round(W / ratio);
+      // Staging: neues Deck OFFSCREEN bauen + fiten, altes Deck bleibt
+      // sichtbar, bis das neue komplett ist. Mit den Yields pro Folie
+      // (Editor bedienbar halten) würde der Browser sonst den
+      // Zwischenzustand malen: layout-* setzt display:flex !important →
+      // alle Sections wären sichtbar und gestapelt (keine Reveal-Instanz).
+      // Gleiche Klassen wie die Preview-Root (Theme/Logo): die
+      // Font-Size-Kette (.reveal → section → body) muss identisch sein,
+      // damit die Fit-Messung stimmt.
+      const stagingReveal = document.createElement("div");
+      stagingReveal.className = revealRootEl.className;
+      stagingReveal.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden;";
+      const stagingSlides = document.createElement("div");
+      stagingSlides.className = "slides";
+      stagingSlides.style.cssText = `width:${W}px;height:${H}px;`;
+      // Footer am Canvas-Element (wandert nicht mit den Slide-Transitions)
+      if (FOOTER_ENABLED && FOOTER_TEXT) stagingSlides.setAttribute("data-footer", FOOTER_TEXT);
+      else stagingSlides.removeAttribute("data-footer");
+      stagingReveal.appendChild(stagingSlides);
+      document.body.appendChild(stagingReveal);
+       try {
+         const prevCache = _slideBuildCache;
+         const newCache = new Map();
+         // Skala-Übernahme nur bei gleicher Logik-Größe (Format-Wechsel im
+         // Theme → alle Skalen veraltet → neu fiten).
+          const sameWH = _slideFitW === W && _slideFitH === H;
+          // Pro Top-Folie: Cache-Treffer? (Für die Skala-Übernahme unten —
+          // nur bei Treffer ist die alte Skala weiterhin gültig.)
+          const cacheHits = [];
+          for (let i = 0; i < slides.length; i++) {
+            if (seq !== previewSeq) return; // neuerer Render hat übernommen
+            const footer = FOOTER_ENABLED && FOOTER_TEXT ? FOOTER_TEXT : null;
+            // Inkrementeller Rebuild: unveränderte Folie (Inhalt + Position
+            // + Footer identisch) aus dem sauberen HTML-Cache statt neu
+            // parsen. Footer als Key-Suffix: er sitzt im data-footer-Attribut
+            // der Sectionen.
+            const sig = slideSignature(slides[i], i) + "\u0000" + (footer || "");
+            const hit = prevCache.get(sig);
+            cacheHits.push(!!hit);
+           let section;
+           if (hit) {
+             const holder = document.createElement("div");
+             holder.innerHTML = hit;
+             section = holder.firstElementChild;
+             newCache.set(sig, hit); // in der neuen Map behalten
+           } else {
+             // Folien-Position (S-Nummern unlabeled Subfigure-Komplexe):
+             section = await buildSlideSection(slides[i], footer, { deckId: material.id, h: i });
+             // Nach dem await erneut prüfen: ein während des Baus überholter
+             // Render darf sein Section nicht ins neue DOM hängen (sonst
+             // doppelte Folie).
+             if (seq !== previewSeq) return;
+             newCache.set(sig, section.outerHTML);
+           }
+           stagingSlides.appendChild(section);
+           // Yield: ohne Macrotask-Abgabe läuft der Deck-Build als
+           // Microtask-Kette (gecachte Fetch) durch und CodeMirror bekommt
+           // bis zum Deck-Ende keine Eingabe-Events.
+           await yieldToMain();
+         }
+        // KaTeX-Webfonts VOR dem Fit fertig laden: die Build-Phase
+        // (KaTeX-Rendering) hat die Fonts angefordert — misst der Fit mit
+        // Fallback-Fonts, ist die Skala falsch und jeder spätere
+        // Font-Load-Batch fitet per loadingdone neu → sichtbare
+        // Skala-Stufen beim Laden. Alle @font-face-Faces EXPLIZIT parallel
+        // laden (face.load()): der Status-Poll allein reicht nicht — das
+        // ~800-ms-Budget reicht im Netzwerk nicht, und zwischen
+        // Load-Requests ist der Status kurz "loaded" (Race). Max. 2500 ms:
+        // ein verhängener Load blockiert die Vorschau nicht.
+        try {
+          // FontFaceSet ist iterabel, hat aber KEIN forEach → values() nutzen.
+          const _faces = [...document.fonts.values()];
+          await Promise.race([
+            Promise.all(_faces.map((f) => f.load().catch(() => null))),
+            new Promise((r) => setTimeout(r, 2500)),
+          ]);
+        } catch (e) { /* Font-Status-Probleme dürfen den Render nicht brechen */ }
+        if (seq !== previewSeq) return; // neuer Render während Font-Wait überholt
+        // Auto-Fit: NUR die Folie fiten, die nach dem Swap sichtbar wird —
+        // der Rest ist Reveal-seitig ausgeblendet und wird im Hintergrund
+        // nachgefitet (fitQueue unten) bzw. lazy beim ersten Ankommen
+        // (slidechanged-Handler). Spart den Bisektions-Aufwand (~10 Reflows
+        // pro Folie) für den Erstanblick → große Decks laden deutlich
+        // schneller.
+        stagingSlides.dataset.slideFitW = String(W);
+        stagingSlides.dataset.slideFitH = String(H);
+        // Ziel = die Folie, zu der der Restore springt (derselbe Ausdruck
+        // wie unten; Snapshot hier, da der Build dazwischen Zeit kostet).
+        const fitIdx = prevIndex || ((lastViewedIndex.h > 0 || lastViewedIndex.v > 0) ? lastViewedIndex : null);
+        const rh = Math.min(fitIdx ? fitIdx.h : 0, slides.length - 1);
+        const subCount = (slides[rh] && slides[rh].children && slides[rh].children.length) || 1;
+        const rv = fitIdx ? Math.min(fitIdx.v || 0, subCount - 1) : 0;
+        const targetSection = subCount > 1
+          ? (stagingSlides.children[rh] && stagingSlides.children[rh].children[rv])
+          : stagingSlides.children[rh];
+        // Ziel-Folie synchron fiten (nach dem Swap sichtbar). Caches
+        // überlebende Folien behalten ihre Skala (gleicher Inhalt,
+        // gleiche Größe → Messung weiterhin gültig) und brauchen kein
+        // (Background-)Refit; alles andere markieren + lazy fiten.
+        // WICHTIG: die Skala-Übernahme gilt NUR für Cache-Treffer — eine
+        // REBUILD-Folie (Inhalt geändert) würde sonst die Skala der ALTEN
+        // (anderen) Inhaltshöhe erben und nie neu gefitet werden (kein
+        // fitPending, Background-Queue und Lazy-Fit schlagen nicht an) →
+        // Auto-Scale "manchmal" veraltet, bis eine asynchrone Refit-Quelle
+        // (Font-Batch/Bild-Load/Applet-Message) zufällig nachhilft.
+        // Die Skala kommt vom LEBENDEN alten Deck (gleicher Index),
+        // nicht vom Cache (der hält Pre-Fit-Snapshots).
+        const oldTops = previewSlidesEl.children;
+        for (let ti = 0; ti < stagingSlides.children.length; ti++) {
+          const top = stagingSlides.children[ti];
+          const oldTop = oldTops[ti] || null;
+          const leaves = top.querySelector(":scope > section") ? [...top.children] : [top];
+          const oldLeaves = oldTop
+            ? (oldTop.querySelector(":scope > section") ? [...oldTop.children] : [oldTop])
+            : null;
+          for (let v = 0; v < leaves.length; v++) {
+            const leaf = leaves[v];
+            if (leaf === targetSection) { fitSlideSection(leaf, W, H); continue; }
+            const oldLeaf = oldLeaves ? oldLeaves[v] : null;
+            const scale = sameWH && cacheHits[ti] && oldLeaf
+              ? oldLeaf.style.getPropertyValue("--slides-body-scale") : "";
+            if (scale) leaf.style.setProperty("--slides-body-scale", scale);
+            else leaf.dataset.fitPending = "1";
+          }
+        }
+        if (seq !== previewSeq) return;
+        // Map ERSETZEN (nicht mergen): newCache enthält genau die Folien
+        // dieses Decks — verwaiste Einträge (gelöschte/geänderte Folien)
+        // fallen damit aus dem Cache.
+        _slideBuildCache = newCache;
+        _slideFitW = W;
+        _slideFitH = H;
+        // ── Atomarer Swap: ab hier keine Yields bis die neue Instanz
+        //    läuft — sonst sähe der Nutzer das alte Deck zurückkommen.
+        if (previewReveal) {
+          // Vorherige Instanz zurückbauen (Reveal 4: destroy() entfernt
+          // die viewport-Klasse, Inline-Styles und alle Komponenten).
+          try { previewReveal.destroy(); } catch (e) { /* ältere Instanz */ }
+          previewReveal = null;
+          window.__aicampusPreviewReveal = null;
+        }
+        previewSlidesEl.innerHTML = "";
+        while (stagingSlides.firstChild) previewSlidesEl.appendChild(stagingSlides.firstChild);
+        stagingReveal.remove();
+        if (FOOTER_ENABLED && FOOTER_TEXT) previewSlidesEl.setAttribute("data-footer", FOOTER_TEXT);
+        else previewSlidesEl.removeAttribute("data-footer");
+        // Refit-Hooks (Bild-Load, Font-Load) lesen W/H aus dem Container:
+        previewSlidesEl.dataset.slideFitW = String(W);
+        previewSlidesEl.dataset.slideFitH = String(H);
+        // Reveal-Initialisierung überbrücken: ohne die Instanz wären die
+        // neuen Sections nicht laid out (stapeln sich für einen Moment).
+        revealRootEl.style.visibility = "hidden";
+      } finally {
+        // Überholter Render: Staging-Container nicht im DOM lassen.
+        if (stagingReveal.isConnected) stagingReveal.remove();
+      }
       const inst = new Reveal(revealRootEl, {
         embedded: true,
         keyboard: false, // Mini-Vorschau greift keine globalen Tasten ab
@@ -654,7 +957,12 @@
       aicampusWireCodeMath(inst);
       previewReveal = inst;
       window.__aicampusPreviewReveal = inst;
-      await inst.initialize();
+      try {
+        await inst.initialize();
+      } finally {
+        // Swap-Hidden immer zurücknehmen (auch bei Abbruch/Fehler).
+        revealRootEl.style.visibility = "";
+      }
       // Zitations-Links → auto-Quellen-Folie (Click-Handler in slides.js)
       aicampusRegisterSlideReveal(revealRootEl, inst);
       // MCP (get_user_focus): aktuelle Folie bei Folien-Wechsel melden
@@ -684,6 +992,17 @@
           }
         }
         lastViewedIndex = { h, v: v || 0 };
+        // Lazy-Fit: eine Folie, die vor dem Anzeigen nicht gefitet wurde,
+        // bekommt ihre Skala beim ersten Ankommen (~150 ms; überfließender
+        // Inhalt springt einmalig von Skala 1 auf die Zielskala).
+        const fitTop = previewSlidesEl.children[h];
+        const fitSec = fitTop && fitTop.classList.contains("slides-stack")
+          ? (fitTop.children[v || 0] || null)
+          : (fitTop || null);
+        if (fitSec && fitSec.dataset.fitPending !== undefined) {
+          delete fitSec.dataset.fitPending;
+          fitSlideSection(fitSec, W, H);
+        }
         if (!cmContent) return;
         // Kein Eintrag = auto-generierte Quellen-Folie → nichts zu springen
         const entry = lineMap[h];
@@ -724,9 +1043,27 @@
         const rv = Math.min(restoreIdx.v || 0, subCount - 1);
         // Editor-Jump unterdrücken: das ist nur die Wiederherstellung der
         // vorherigen Folie, keine bewusste Navigation (transition:none →
-        // ohne Flash).
-        pendingSkipSlide = { h: rh, v: rv };
+        // ohne Flash). AUSNAHME: URL-Seed beim Erstladen (kein prevIndex) —
+        // genau diese Folie soll im Editor sichtbar werden.
+        if (prevIndex || !urlSlideSeed) pendingSkipSlide = { h: rh, v: rv };
         try { inst.slide(rh, rv, restoreIdx.f); } catch (e) { /* ignore */ }
+        // URL-Seed beim Erstladen: verzögert NACHLANDET. Beim unmittelbaren
+        // Jump ist der Editor auf langsamen Netzen (Mobile) manchmal noch
+        // nicht voll einsatzbereit (CM6-Modul/Fonts) → der Scroll geht
+        // verloren. Falls bis dahin nicht navigiert wurde, erneut springen.
+        if (!prevIndex && urlSlideSeed) {
+          setTimeout(() => {
+            if (seq !== previewSeq) return;
+            if (lastViewedIndex.h !== rh || (lastViewedIndex.v || 0) !== rv) return;
+            if (!cmContent) return;
+            const entry = lineMap[rh];
+            if (!entry) return;
+            const line = entry.subs && (lastViewedIndex.v || 0) < entry.subs.length
+              ? entry.subs[lastViewedIndex.v || 0]
+              : entry.line;
+            if (line != null) cmContent.scrollToLineTop(Math.min(line, cmContent.lastLine()));
+          }, 1500);
+        }
       }
       // Per-Slide-Transition (transition: fade|slide|zoom|none): pro Instanz,
       // NACH dem Restore-Jump oben — der Restore (Programm-Navigation nach
@@ -751,11 +1088,33 @@
           }
         } catch (e) { /* Instanz im Umbau */ }
       }
+      // Hintergrund-Fit: die nicht vor dem Anzeigen gefiteten Folien
+      // (fitPending) nachliefern — Yield pro Folie, Editor bleibt
+      // bedienbar. Laufend (nicht in der Render-Queue): darf den nächsten
+      // Render nicht blockieren. seq-Check: ein neuerer Render hat andere
+      // Sections im DOM → Queue stoppt. Lazy-Fit (slidechanged) und
+      // Font-Refit können Marken vorziehen — dieselbe fitPending-Marke →
+      // keine Doppelarbeit.
+      (async () => {
+        const pending = [...previewSlidesEl.querySelectorAll("section[data-fit-pending]")];
+        for (const sec of pending) {
+          if (seq !== previewSeq) return;
+          if (sec.dataset.fitPending === undefined) continue;
+          delete sec.dataset.fitPending;
+          fitSlideSection(sec, W, H);
+          await yieldToMain();
+        }
+      })();
     } finally {
       // Nur räumen, wenn dieser (noch aktuelle) Render das Flag gesetzt
       // hat — ein überholter Render darf das Flag des Nachfolgers
       // nicht löschen.
-      if (seq === previewSeq) previewRenderContent = null;
+      if (seq === previewSeq) {
+        previewRenderContent = null;
+        // Sicherheitsnetz: ein Fehler zwischen Swap und initialize() darf
+        // die Preview nicht permanent hidden lassen.
+        revealRootEl.style.visibility = "";
+      }
     }
   }
   // ─── LLM: Deck generieren / überarbeiten ────────────────────
@@ -897,25 +1256,6 @@
     }
   };
 
-  window.toggleVisibility = async function () {
-    try {
-      const res = await fetch(`/api/courses/${courseId}/materials/${material.id}`, {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ is_visible: !currentVisible }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data.detail || "Fehler.", "error");
-        return;
-      }
-      window.location.reload();
-    } catch (err) {
-      showToast("Fehler: " + err.message, "error");
-    }
-  };
-
   window.deleteMaterial = function () {
     if (!confirm(`Slide-Deck "${titleInput.value || material.title}" wirklich in den Papierkorb verschieben?`)) return;
     fetch(`/api/courses/${courseId}/materials/${material.id}`, {
@@ -1000,6 +1340,9 @@
     // beim Slide-Navigation-Jump (CM5 setzt das selbst nicht).
     cmContent.getScrollerElement().style.overflowAnchor = "none";
     cmContent.on("change", schedulePreview); // Live-Preview beim Tippen
+    // Debug-Hook (Web-Konsole): aktueller Editor (CM6-Impl per ._impl) für
+    // Fehleranalyse — s. AGENTS.md Debugging.
+    window.__aicampusCmContent = cmContent;
   } else {
     textarea.addEventListener("input", schedulePreview); // Live-Preview beim Tippen
   }
