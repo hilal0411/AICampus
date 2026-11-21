@@ -158,6 +158,7 @@ body.aicampus-laser * {
       <button type="button" data-key="76"><kbd>L</kbd><span>Laser-Pointer</span></button>
       <button type="button" data-key="86"><kbd>V</kbd><span id="shortcut-live-label">Live verfolgbar: aus</span></button>
       <button type="button" data-key="73"><kbd>I</kbd><span>Einladungslink (QR)</span></button>
+      <button type="button" data-key="69"><kbd>E</kbd><span>Slides bearbeiten</span></button>
       <button type="button" data-action="undo"><kbd>Strg</kbd><kbd>Z</kbd><span>Zug zurücknehmen</span></button>
       <button type="button" data-action="redo"><kbd>Strg</kbd><kbd>Y</kbd><span>Zug wiederholen</span></button>
       {% endif %}
@@ -1289,6 +1290,10 @@ async function aicampusDoMount() {
       // V gehört dem Live-Verfolgen (Dozenten, s. aicampusLiveTutorBind). Ein
       // benutzerdefinierter Eintrag hat Vorrang vor dem Reveal-Default.
       86: () => {},
+      // E = Slides bearbeiten (nur Dozenten): klickt den „Edit“-Button der Toolbar → springt zur aktuellen Folie.
+      69: (e) => {
+        if (HAS_NOTES && !e.ctrlKey && !e.metaKey) document.getElementById("edit-deck-link")?.click();
+      },
       // I = Einladungslink (QR) für Externe ohne Account (nur Dozenten).
       73: (e) => {
         if (HAS_NOTES && !e.ctrlKey && !e.metaKey) aicampusInvite();
