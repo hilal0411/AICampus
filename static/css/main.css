@@ -923,6 +923,9 @@
   transform: none;
   width: 420px;
   height: 540px;
+  /* Gespeicherte Größe darf kleinere Fenster nicht sprengen */
+  max-width: 100vw;
+  max-height: calc(100dvh - 56px);
   border-radius: 0.75rem 0 0 0;
 }
 /* Angeheftet + schmal (< 560px, JS-Klasse .narrow): Master-Detail wie im
@@ -938,11 +941,18 @@
   width: 100%;
   border-right: none;
 }
-/* In der schmalen Listen-Ansicht steht der Pin-Button über dem Listen-
-   Header → Ecke wieder frei lassen. In der Weit-Ansicht steht er über dem
-   Verlauf, da bleibt der Header symmetrisch (px-3). */
-.dm-panel.dm-pinned.narrow:not(.mobile-viewing) .dm-list-header {
-  padding-right: 3rem;
+/* Platz für den Pin-Button (oben rechts, nur ab sm sichtbar): reserviert
+   nur der Header, der gerade ganz rechts steht — der Verlauf-Header,
+   bzw. der Listen-Header, wenn die Liste allein sichtbar ist (angeheftet
+   + schmal). Unter sm gibt es keinen Button → kein Padding. */
+.dm-chat-header {
+  padding-right: 0.75rem; /* wie px-3 des Listen-Headers */
+}
+@media (min-width: 640px) {
+  .dm-chat-header,
+  .dm-panel.dm-pinned.narrow:not(.mobile-viewing) .dm-list-header {
+    padding-right: 3rem;
+  }
 }
 #dm-resize {
   display: none;
@@ -979,13 +989,18 @@
     height: calc(100dvh - 56px);
     border-radius: 0;
   }
-  /* Pinned ist ein Desktop-Feature — im Mobilmodus zählt nur Fullscreen */
+  /* Pinned ist ein Desktop-Feature — im Mobilmodus zählt nur Fullscreen
+     (wie beim nicht angehefteten Panel). !important, weil dm-panel.js
+     Breite/Höhe der angehefteten Größe inline setzt. */
   .dm-panel.dm-pinned {
+    left: 0;
     right: 0;
-    bottom: 0;
-    width: 100%;
-    height: calc(100vh - 56px);
-    height: calc(100dvh - 56px);
+    top: 56px;
+    bottom: auto;
+    transform: none;
+    width: 100% !important;
+    height: calc(100vh - 56px) !important;
+    height: calc(100dvh - 56px) !important;
     border-radius: 0;
   }
   .dm-panel.dm-pinned #dm-resize { display: none; }

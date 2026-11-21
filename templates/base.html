@@ -698,7 +698,7 @@
             <button type="button" onclick="dmOpenNewChat('create')"
                     class="text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg px-2.5 py-1.5 transition"
                     title="Neuen Chat starten">+ Neuer Chat</button>
-            <button type="button" onclick="dmClosePanel()" class="sm:hidden ml-2 text-gray-400 hover:text-gray-600 p-1" title="Schließen">
+            <button type="button" onclick="dmClosePanel()" class="sm:hidden ml-2 w-7 h-7 flex items-center justify-center text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100 transition" title="Schließen">
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </span>
@@ -709,10 +709,10 @@
       <!-- Rechts: Chatverlauf -->
       <main id="dm-chat-pane" class="hidden sm:flex flex-1 flex-col min-w-0 bg-gray-50">
         {# h-14: exakt so hoch wie der Chat-Listen-Header, damit die beiden
-           oberen Leisten bündig aussehen. pr-12: rechter Rand frei für den
-           Pin-Button in der Panel-Ecke. #}
-        <div class="relative flex items-center gap-2.5 pl-3 sm:pl-4 pr-12 h-14 border-b border-gray-200 bg-white">
-          <button type="button" id="dm-back-btn" onclick="dmBackToList()" class="sm:hidden text-gray-400 hover:text-gray-600 p-1" title="Zurück">
+           oberen Leisten bündig aussehen. Platz für den Pin-Button in der
+           Panel-Ecke reserviert main.css (.dm-chat-header). #}
+        <div class="dm-chat-header relative flex items-center gap-2.5 pl-3 sm:pl-4 h-14 border-b border-gray-200 bg-white">
+          <button type="button" id="dm-back-btn" onclick="dmBackToList()" class="sm:hidden w-7 h-7 flex items-center justify-center text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100 transition" title="Zurück">
             {{ chevron('left') }}
           </button>
           <div id="dm-chat-avatar" class="shrink-0"></div>
@@ -722,7 +722,7 @@
           </div>
           <button type="button" id="dm-chat-menu-btn" onclick="dmToggleChatMenu()"
                   class="hidden text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition" title="Chat-Optionen">
-            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+            <svg class="w-5 h-5 block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
           </button>
           <div id="dm-chat-menu" class="hidden absolute right-3 top-12 z-20 w-56 rounded-xl bg-white border border-gray-200 shadow-2xl p-1.5">
             <button type="button" id="dm-menu-members" onclick="dmMenuMembers()" class="w-full text-left px-3 py-2 rounded-lg text-sm text-gray-700 hover:bg-gray-100 transition">
