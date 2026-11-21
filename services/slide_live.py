@@ -72,6 +72,7 @@ class Room:
 
 
 _rooms: dict[int, Room] = {}
+_loop: Optional[asyncio.AbstractEventLoop] = None   # Event-Loop der WS-Verbindungen (für Aufrufe aus Worker-Threads)
 
 
 def get_room(deck_id: int, shared: bool) -> Room:
@@ -173,6 +174,21 @@ def push_guests(room: Room) -> None:
             enqueue(c, msg)
 
 
+def notify_content(deck_id: int, payload: dict) -> None:
+    """Deck-Inhalt geändert (aus beliebigem Thread): Gäste haben keinen Benachrichtigungs-Stream
+    → Signal über ihren Deck-WebSocket (ohne Inhalt; sie laden neu über ihren normalen Zugang)."""
+    room, loop = _rooms.get(deck_id), _loop
+    if room is None or loop is None:
+        return
+    msg = {"type": "content", **{k: v for k, v in payload.items() if k in ("origin_media",)}}
+
+    def send() -> None:
+        for c in list(room.conns):
+            if c.guest:
+                enqueue(c, msg)
+    loop.call_soon_threadsafe(send)
+
+
 def apply_invite(room: Room, level: str, close_all: bool = False) -> None:
     """Link-Level geändert bzw. Link erneuert: Gäste anpassen oder trennen."""
     for c in list(room.conns):
@@ -188,6 +204,8 @@ def apply_invite(room: Room, level: str, close_all: bool = False) -> None:
 # ─── Join / Leave ───────────────────────────────────────────────────
 
 def join(room: Room, c: Conn) -> None:
+    global _loop
+    _loop = asyncio.get_running_loop()
     room.conns.add(c)
     c.writer = asyncio.create_task(writer(c))
     enqueue(c, {"type": "hello", "shared": c.notes if c.guest else room.shared, "tutor": c.tutor,

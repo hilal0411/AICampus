@@ -1080,6 +1080,15 @@ let aicampusGuestBound = false;
 function aicampusGuestBind() {
   if (aicampusGuestBound) return;
   aicampusGuestBound = true;
+  // Deck geändert (Signal über den WebSocket; Gäste haben keinen SSE-Stream) → Remount auf der aktuellen Folie
+  let timer = null, pending = false;
+  const remount = () => { pending = false; aicampusMountDeck(); };
+  aicampusLive.on("content", (m) => {
+    if (m.origin_media) (window.aicampusMediaBusts = window.aicampusMediaBusts || {})[m.origin_media] = Date.now();
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (document.hidden) pending = true; else remount(); }, 700);   // Edit-Serien → ein Reload
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && pending) remount(); });
   aicampusLive.on("revoked", (code) => {
     const o = document.createElement("div");
     o.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(17,24,39,.94);color:#fff;display:flex;align-items:center;justify-content:center;text-align:center;font-family:sans-serif;padding:24px";

@@ -171,6 +171,9 @@
         L.shared = !!m.shared;
         emit("share", L.shared);
         break;
+      case "content":
+        emit("content", m);
+        break;
       case "guests":
         L.guests = m.n || 0;
         emit("guests", L.guests);

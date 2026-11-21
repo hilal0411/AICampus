@@ -71,7 +71,11 @@
    *         selfUserId }
    * Pro Mount (Reveal-Instanz) aufrufen; baut die DOM-Teile neu (alte werden entfernt).
    */
-  let guestAutoFollowed = false;   // über Remounts hinweg: Gast folgt nur beim Öffnen automatisch
+  // Zustand über Remounts hinweg (Live-Update des Decks baut den Viewer neu auf)
+  let guestAutoFollowed = false;   // Gast folgt nur beim Öffnen automatisch
+  let followUid = null;            // User-ID des gefolgten Tutors
+  let wbManual = false;            // Student hat „Whiteboard“ selbst geöffnet
+  let board = 0;                   // aktuelles Whiteboard-Board (folgt dem Tutor)
   function mount(opts) {
     const { reveal, root, tutor } = opts;
     const WHITE = opts.board === "whiteboard";   // Whiteboard: Filzstift statt Kreide
@@ -85,11 +89,8 @@
     const LS_KEY = "aicampus-live-notes-" + opts.deckId;
     let visible = localStorage.getItem(LS_KEY) !== "0";
     const cache = new Map();        // uid → Map("mode|f" → {rev, events[]})
-    let board = 0;                  // aktuelles Whiteboard-Board (folgt dem Tutor)
-    let wbManual = false;           // Student hat „Whiteboard“ selbst geöffnet
     const notesOn = () => visible && L.shared;   // Student: Notizen freigegeben + selbst eingeschaltet
     const penBtn = tutor ? null : root.querySelector(".slides-pen-btn");
-    let followUid = null;           // User-ID des gefolgten Tutors
     let navLock = 0;                // programmatische Navigation läuft (kein Auto-Unfollow)
     let stage = null, notes = null, wb = null, wbNum = null, grid = null, laserBox = null;
     let nctx = null, wctx = null;
@@ -357,7 +358,7 @@
     function goToFollowed() {
       if (followUid == null) return;
       const e = L.presence.find((x) => x.uid === followUid);
-      if (!e) { followUid = null; toast("Der Dozent ist nicht mehr live verfolgbar – Folgen beendet."); refreshUi(); return; }
+      if (!e) { followUid = null; console.info("[follow] beendet: Dozent nicht mehr live"); toast("Der Dozent ist nicht mehr live verfolgbar – Folgen beendet."); refreshUi(); return; }
       const hv = L.hvFor(e.slide);
       if (!hv) return;
       const cur = reveal.getIndices();
@@ -366,8 +367,13 @@
         reveal.slide(hv.h, hv.v, e.f >= 0 ? e.f : undefined);
         setTimeout(() => { navLock--; }, 200);
       }
+      // Ziel merken: Reveal kann Fragmente anders klemmen als beim Dozenten (z. B. geändertes Deck) —
+      // das ist kein manuelles Navigieren (s. onNav)
+      const at = reveal.getIndices();
+      followIdx = { h: at.h || 0, v: at.v || 0, f: at.f == null ? -1 : at.f };
       followBoard(e);
     }
+    let followIdx = null;
     select.addEventListener("change", () => {
       followUid = select.value === "" ? null : Number(select.value);
       goToFollowed();
@@ -377,8 +383,11 @@
       if (followUid != null && !navLock) {
         const e = L.presence.find((x) => x.uid === followUid);
         const p = pos();
-        if (!e || e.slide !== p.uid || (e.f == null ? -1 : e.f) !== p.f) {
+        const atTutor = !!e && e.slide === p.uid && (e.f == null ? -1 : e.f) === p.f;
+        const atTarget = !!followIdx && p.h === followIdx.h && p.v === followIdx.v && p.f === followIdx.f;
+        if (!e || (!atTutor && !atTarget)) {
           followUid = null;        // manuelles Navigieren beendet das Folgen
+          console.info("[follow] beendet: manuelle Navigation", { presence: e && { slide: e.slide, f: e.f }, pos: p });
           refreshUi();
         }
       }
@@ -390,6 +399,12 @@
     reveal.on("slidechanged", onNav);
     reveal.on("fragmentshown", onNav);
     reveal.on("fragmenthidden", onNav);
+    // Remount (Deck-Update): Folgen bleibt bestehen — Wiederherstellen der eigenen Position nicht als
+    // manuelles Navigieren werten, danach wieder zur Position des Dozenten
+    if (followUid != null) {
+      navLock++;
+      setTimeout(() => { navLock--; goToFollowed(); }, 500);
+    }
 
     // ── Toast ────────────────────────────────────────────────────────
     function toast(msg) {

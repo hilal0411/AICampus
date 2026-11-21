@@ -193,6 +193,9 @@ def push_content_updated(session: Session, course_id: int, entity_type: str, ent
             payload["origin_media"] = origin_media
         for uid in course_member_ids(session, course_id):
             _push(uid, payload)
+        if entity_type == "slide_deck":   # Gäste (Einladungslink) bekommen es über den Deck-WebSocket
+            from services import slide_live
+            slide_live.notify_content(entity_id, payload)
     except Exception:
         logger.exception("[Notifications] Content-Live-Event (Kurs %s, %s %s) fehlgeschlagen.", course_id, entity_type, entity_id)
 
