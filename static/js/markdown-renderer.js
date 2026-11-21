@@ -2209,10 +2209,11 @@ async function renderMarkdown(text, targetElement, options = {}) {
   // 5) unbekannt → ❓.
   // @box: zeigt den Box-Typ-Titel an (CALLOUT_TYPES; Typ-Quelle:
   // Skript-Ref-Map → Slide-Ref-Map → lokal).
-  // tipDollarEsc = $-Escape des data-xref-tip-JSONs: Fließtext (6b) gibt
-  // '$$$$', weil dort html.replace(ph, refHtml) ein Escape-Level isst;
-  // Captions geben '$', weil die figHtml-Ebene (6a: figHtml.replace(/\$/g,
-  // '$$$$')) dasselbe Niveau übernimmt.
+  // tipDollarEsc = $-Escape des data-xref-tip-JSONs (wird per Callback
+  // LITERAL eingesetzt): Fließtext (6b) gibt '$$', weil dort
+  // html.replace(ph, refHtml) ein Escape-Level isst ($$ → $); Captions geben
+  // '$', weil die figHtml-Ebene (6a: figHtml.replace(/\$/g, '$$$$')) dasselbe
+  // Niveau übernimmt.
   const resolveXrefHtml = (kindRaw, label, tipDollarEsc) => {
     const kind = kindRaw === 'kap' ? 'sec' : kindRaw;
     const local =
@@ -2601,9 +2602,9 @@ async function renderMarkdown(text, targetElement, options = {}) {
       return;
     }
     // Auflösung + Hover-Vorschau: resolveXrefHtml (gleiche Logik wie
-    // Figuren-Captions, s. dort). '$$$$' = ein $-Escape-Level, das dieser
+    // Figuren-Captions, s. dort). '$$' = ein $-Escape-Level, das dieser
     // html.replace isst (data-xref-tip-Konvention: $$ pro Formel-$).
-    html = html.replace(`%%XREF_${idx}%%`, resolveXrefHtml(x.kind, x.label, '$$$$'));
+    html = html.replace(`%%XREF_${idx}%%`, resolveXrefHtml(x.kind, x.label, '$$'));
   });
 
   // 6b. Quellenverzeichnis: „Quellen“-Liste ans Dokument-Ende (nur bei options.bibliography
