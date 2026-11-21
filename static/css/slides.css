@@ -1131,7 +1131,7 @@ body.present-mode .present-toolbar.visible {
 body.present-mode .present-toolbar a {
   color: inherit;
   text-decoration: none;
-  padding: 0.3rem 0.6rem;
+  padding: 0.5rem 0.5rem;
   border-radius: 0.4rem;
   white-space: nowrap;
 }

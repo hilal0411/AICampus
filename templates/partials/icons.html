@@ -1,0 +1,6 @@
+{#- Einheitliches Chevron (links/rechts). Verwendung:
+    {% from "partials/icons.html" import chevron %}
+    {{ chevron('left') }}  /  {{ chevron('right', 'h-4 w-4') }} -#}
+{% macro chevron(dir, cls="h-5 w-5") -%}
+<svg class="{{ cls }} shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="{{ '15 18 9 12 15 6' if dir == 'left' else '9 18 15 12 9 6' }}"></polyline></svg>
+{%- endmacro %}

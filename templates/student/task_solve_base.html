@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/icons.html" import chevron %}
 
 {% set code_editor = true %}
 
@@ -18,7 +19,7 @@
         <a href="/courses/{{ course.id }}/tasks/{{ prev_task.id }}{% if is_student_view %}?as_student=1{% endif %}"
            class="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-300
                   text-gray-700 hover:bg-gray-50 hover:border-gray-400 transition-colors mr-2" style="height:stretch">
-          <span class="text-lg">←</span>
+          {{ chevron('left') }}
           <div class="flex flex-col items-start">
             <span class="text-xs text-gray-500">Vorherige Aufgabe</span>
             <span class="text-sm font-medium">{{ prev_task.title }}</span>
@@ -36,7 +37,7 @@
             <span class="text-xs text-gray-500">Nächste Aufgabe</span>
             <span class="text-sm font-medium">{{ next_task.title }}</span>
           </div>
-          <span class="text-lg">→</span>
+          {{ chevron('right') }}
         </a>
       {% else %}
         <div></div>
