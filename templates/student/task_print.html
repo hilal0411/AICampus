@@ -31,8 +31,11 @@
         if (text != null) n.textContent = text;
         return n;
       };
-      const mdBlock = async (md, opts) => {
-        const d = el('div');
+      // Container ZUERST einhängen, dann rendern (KaTeX/Xrefs brauchen ein
+      // angehängtes Element — wie auf der Aufgabenseite).
+      const mdBlock = async (md, parent, opts, cls) => {
+        const d = el('div', cls);
+        parent.appendChild(d);
         await renderMarkdown(md, d, opts || {});
         return d;
       };
@@ -49,7 +52,7 @@
 
       // Aufgabenstellung
       sprContent.appendChild(el('h2', 'tp-h', 'Aufgabenstellung'));
-      sprContent.appendChild(await mdBlock(TP.description, { bibliography: true }));
+      await mdBlock(TP.description, sprContent, { bibliography: true });
 
       // Eigene letzte Einreichung
       const sub = TP.submission;
@@ -59,26 +62,27 @@
         if (sub.mc) {
           for (const [i, q] of sub.mc.entries()) {
             const box = el('div', 'tp-mcq');
+            sprContent.appendChild(box);
             box.appendChild(el('div', 'tp-sub', `Frage ${i + 1} (${q.earned} / ${q.points} P.)`));
-            if (q.question) box.appendChild(await mdBlock(q.question));
+            if (q.question) await mdBlock(q.question, box);
             for (const o of q.options) {
               const row = el('div', 'tp-opt');
-              row.appendChild(el('span', null, o.selected ? '☑' : '☐'));
-              const txt = await mdBlock(o.text);
-              if (o.selected) txt.style.fontWeight = '600';
-              row.appendChild(txt);
-              row.appendChild(el('span', null, o.status === 'tp' ? '✓' : o.status === 'fp' ? '✗' : o.status === 'fn' ? '(richtig)' : ''));
               box.appendChild(row);
-              if (o.feedback) box.appendChild(el('div', 'tp-opt-fb', o.feedback));
+              row.appendChild(el('span', null, o.selected ? '☑' : '☐'));
+              const txt = await mdBlock(o.text, row);
+              if (o.selected) txt.style.fontWeight = '600';
+              row.appendChild(el('span', null, o.status === 'tp' ? '✓' : o.status === 'fp' ? '✗' : o.status === 'fn' ? '(richtig)' : ''));
+              // Feedback-Logik wie in renderMcResultCard (Aufgabenseite)
+              const fbText = o.feedback || (o.status === 'tn' ? '' : (o.correct ? 'Richtig' : 'Falsch'));
+              if (fbText && (q.multi_select ? true : o.selected)) await mdBlock(fbText, box, {}, 'tp-opt-fb');
             }
-            sprContent.appendChild(box);
           }
         } else if (TP.type === 'upload') {
           sprContent.appendChild(el('p', null, 'Datei: ' + (sub.upload_file || '—')));
         } else if (TP.type === 'workspace') {
           sprContent.appendChild(el('p', 'tp-note', 'Workspace-Abgabe — die Dateien sind nicht Teil dieses PDFs.'));
         } else {
-          sprContent.appendChild(await mdBlock(sub.solution || '(kein Ergebnis vorhanden)', { bibliography: true }));
+          await mdBlock(sub.solution || '(kein Ergebnis vorhanden)', sprContent, { bibliography: true });
         }
       }
 
@@ -88,13 +92,13 @@
         sprContent.appendChild(el('h2', 'tp-h', 'Feedback'));
         for (const f of fbs) {
           sprContent.appendChild(el('div', 'tp-sub', `${f.source === 'human' ? '👤 ' + f.giver : '🤖 LLM'} · ${f.points} Punkte`));
-          sprContent.appendChild(await mdBlock(f.comment));
+          await mdBlock(f.comment, sprContent);
         }
       }
 
       // Musterlösung (nur wenn freigegeben)
       if (TP.model_solution) {
         sprContent.appendChild(el('h2', 'tp-h', '🔑 Musterlösung'));
-        sprContent.appendChild(await mdBlock(TP.model_solution, { bibliography: true }));
+        await mdBlock(TP.model_solution, sprContent, { bibliography: true });
       }
 {% endblock %}

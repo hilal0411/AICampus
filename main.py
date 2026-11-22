@@ -2848,7 +2848,8 @@ async def task_print_page(
                 stems = [q.get("question", "") for q in parse_mc_data(task.mc_data)["questions"]]
                 sub_data["mc"] = [
                     {"question": stems[q["index"]] if q["index"] < len(stems) else "",
-                     "points": q["points"], "earned": q["earned"], "options": q["options"]}
+                     "points": q["points"], "earned": q["earned"],
+                     "multi_select": q.get("multi_select", False), "options": q["options"]}
                     for q in res.get("questions", [])]
             except (ValueError, KeyError, McValidationError):
                 sub_data["mc"] = None
