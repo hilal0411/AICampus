@@ -260,6 +260,14 @@ async def _grade_ollama_native(llm, item: StudyItem, cfg: dict, prompt: Optional
         if r.status_code == 400 and "think" in r.text.lower():
             payload.pop("think")  # Modell ohne Denkmodus (z. B. qwen2.5) bzw. ältere Ollama-Version
             r = await client.post(f"{base}/api/chat", json=payload)
+        if r.status_code == 500 and "repeat" in r.text.lower():
+            # Modell hängt sich im JSON-Modus in einer Wiederholungsschleife auf
+            # ("token repeat limit reached"): einmal ohne erzwungenes JSON-Format
+            # und mit leichter Wiederholungsstrafe neu versuchen; JSON wird danach
+            # aus dem Text extrahiert.
+            payload.pop("format", None)
+            payload["options"] = {**payload["options"], "repeat_penalty": 1.15}
+            r = await client.post(f"{base}/api/chat", json=payload)
     if r.status_code != 200:
         return {"success": False, "error": f"Ollama HTTP {r.status_code}: {r.text[:200]}"}
     content = (r.json().get("message") or {}).get("content", "")
