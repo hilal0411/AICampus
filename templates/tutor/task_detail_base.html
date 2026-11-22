@@ -219,8 +219,8 @@
           <input type="checkbox" name="hints_enabled" value="true"
                  {% if not task or task.hints_enabled %}checked{% endif %}
                  class="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500">
-          <span class="text-sm font-medium text-gray-700">💡 Hinweise aktivieren</span>
-            <p class="text-xs text-gray-400 ml-2 mt-1">Studenten können gezielte Hinweise bei einem KI-Tutor einholen, ohne die Lösung zu sehen.</p>
+          💡 <span class="text-sm font-medium text-gray-700">Hinweise aktivieren</span>
+            <p class="text-xs text-gray-400 ml-2 mt-1">Studierende können gezielte Hinweise bei einem KI-Tutor einholen, ohne die Lösung zu sehen.</p>
         </label>
         </div>
 
@@ -230,9 +230,24 @@
           <input type="checkbox" name="auto_grading_enabled" value="true"
                  {% if not task or task.auto_grading_enabled %}checked{% endif %}
                  class="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500">
-          <span class="text-sm font-medium text-gray-700">🤖 Automatische Korrektur (lokales LLM)</span>
-          <p class="text-xs text-gray-400 ml-2 mt-1">Nach dem Einreichen wird die Abgabe automatisch von einem lokalen LLM korrigiert. Für Aufgaben mit rein menschlicher Bewertung deaktivieren.</p>
+          🤖 <span class="text-sm font-medium text-gray-700">Automatische Korrektur</span>
+          <p class="text-xs text-gray-400 ml-2 mt-1">Nach dem Einreichen wird die Abgabe automatisch von einem lokalen LLM korrigiert.</p>
         </label>
+      </div>
+
+      <!-- Musterlösung für Studierende freigeben: bei MC ausgeblendet (keine Musterlösung) -->
+      <div class="mt-4 pt-4 solution-release-section{% if tpl_type == 'mc' %} hidden{% endif %}">
+        <label class="flex items-center gap-3">
+          🔑 <span class="text-sm font-medium text-gray-700">Musterlösung für Studierende</span>
+          <select name="solution_release"
+                  class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500">
+            {% set sr = task.solution_release if task and task.solution_release else 'never' %}
+            <option value="never" {% if sr == 'never' %}selected{% endif %}>nicht freigeben</option>
+            <option value="closed" {% if sr == 'closed' %}selected{% endif %}>freigeben, wenn nicht mehr bearbeitbar</option>
+            <option value="always" {% if sr == 'always' %}selected{% endif %}>freigegeben</option>
+          </select>
+        </label>
+        <p class="text-xs text-gray-400 mt-1">„Nicht mehr bearbeitbar“: Deadline verstrichen oder alle Versuche verbraucht.</p>
       </div>
     </div>
 
@@ -258,7 +273,7 @@
     <!-- ─── Model Solution (kein MC: Feedback + Punkte je Frage reichen) ─── -->
     {% if tpl_type != 'mc' %}
     <div id="model-solution-editor-container" class="card">
-      <h2 class="font-semibold text-gray-800 mb-4">Musterlösung <span class="text-xs text-gray-400">(optional, versteckt für Studenten)</span></h2>
+      <h2 class="font-semibold text-gray-800 mb-4">Musterlösung <span class="text-xs text-gray-400">(optional, für Studierende nur nach Freigabe sichtbar)</span></h2>
 
       <div class="flex items-center justify-between mb-2">
         <p id="model-solution-hint" class="text-xs text-gray-400">💡 Markdown und LaTeX ($...$) werden unterstützt. Beschreibe die Lösung, füge Code-Beispiele und Bewertungskriterien ein.</p>
@@ -448,6 +463,8 @@
   if (hintsChk) hintsChk.addEventListener("change", () => av.onChange());
   const autoGradingChk = document.querySelector('[name="auto_grading_enabled"]');
   if (autoGradingChk) autoGradingChk.addEventListener("change", () => av.onChange());
+  const solReleaseSel = document.querySelector('[name="solution_release"]');
+  if (solReleaseSel) solReleaseSel.addEventListener("change", () => av.onChange());
   // Workspace-Umfeld (Elemente existieren nur im Workspace-Template)
   ["ws-env-timeout", "ws-env-cpu", "ws-env-memory", "ws-env-disk"].forEach((id) => {
     const el = document.getElementById(id);
@@ -552,6 +569,9 @@
 
     // Auto-Grading-Checkbox: nur für Text/Workspace (MC deterministisch, extern ohne LLM-Grading)
     document.querySelectorAll(".auto-grading-section").forEach(el => el.classList.toggle("hidden", isMc || isExtern));
+
+    // Musterlösung-Freigabe: nicht bei MC (keine Musterlösung)
+    document.querySelectorAll(".solution-release-section").forEach(el => el.classList.toggle("hidden", isMc));
 
     // Max. Versuche: bei extern unbedeutend (keine Einreichung)
     document.querySelectorAll(".max-attempts-section").forEach(el => el.classList.toggle("hidden", isExtern));
@@ -892,6 +912,9 @@
     const autoGradingCheckbox = document.querySelector('[name="auto_grading_enabled"]');
     body.auto_grading_enabled = autoGradingCheckbox ? autoGradingCheckbox.checked : true;
 
+    const solReleaseSelect = document.querySelector('[name="solution_release"]');
+    body.solution_release = solReleaseSelect ? solReleaseSelect.value : "never";
+
     return body;
   }
 
@@ -919,6 +942,8 @@
     if (hints) hints.checked = p.hints_enabled != null ? !!p.hints_enabled : true;
     const autoGrading = form.querySelector('[name="auto_grading_enabled"]');
     if (autoGrading) autoGrading.checked = p.auto_grading_enabled != null ? !!p.auto_grading_enabled : true;
+    const solRelease = form.querySelector('[name="solution_release"]');
+    if (solRelease) solRelease.value = p.solution_release || "never";
     setVisibilityToggle(!!p.is_visible);
 
     // Markdown-Editoren (Aufgabenstellung + Musterlösung)

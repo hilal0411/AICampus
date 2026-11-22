@@ -57,6 +57,7 @@ from database.models import (
     User,
 )
 from services import media_service, version_service, workspace_service
+from services.task_release import solution_release_value
 from services.timeutil import utc_iso
 
 logger = logging.getLogger(__name__)
@@ -182,7 +183,7 @@ def _clean_course_staging(course_id: int) -> None:
 _TASK_FIELDS = (
     "title", "task_type", "description", "model_solution", "max_points",
     "max_attempts", "deadline", "text_template", "is_visible", "display_order",
-    "hints_enabled", "auto_grading_enabled", "workspace_timeout", "workspace_cpu",
+    "hints_enabled", "auto_grading_enabled", "solution_release", "workspace_timeout", "workspace_cpu",
     "workspace_memory", "workspace_disk_quota", "workspace_internet",
     "workspace_main_file", "workspace_engines", "workspace_image",
     "mc_data", "upload_template", "upload_solution_file",
@@ -844,6 +845,7 @@ def run_import(session: Session, user: User, course: Course, token: str, selecti
             display_order=_max_display_order(session, Task, dst_id) + len(new_tasks) + 1,
             hints_enabled=bool(item.get("hints_enabled", True)),
             auto_grading_enabled=bool(item.get("auto_grading_enabled", True)),
+            solution_release=solution_release_value(item.get("solution_release")),
             workspace_timeout=int(item.get("workspace_timeout") or 900),
             workspace_cpu=float(item.get("workspace_cpu") or 2.0),
             workspace_memory=str(item.get("workspace_memory") or "4g")[:10],

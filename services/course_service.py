@@ -208,6 +208,7 @@ def duplicate_course_content(
             is_visible=src_task.is_visible,
             hints_enabled=src_task.hints_enabled,
             auto_grading_enabled=src_task.auto_grading_enabled,
+            solution_release=src_task.solution_release,
             display_order=src_task.display_order,
             created_by=user.id,  # type: ignore[arg-type]
         )

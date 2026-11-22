@@ -96,6 +96,20 @@
         <template id="task-description-raw">{{ (task.description or '') | tojson }}</template>
       </div>
 
+      <!-- Musterlösung (nur wenn vom Tutor freigegeben; standardmäßig eingeklappt) -->
+      {% if student_solution %}
+      <div class="card">
+        <details id="model-solution-details">
+          <summary class="flex items-center gap-3 cursor-pointer select-none list-none text-sm font-semibold text-purple-700 hover:text-purple-900 [&::-webkit-details-marker]:hidden">
+            <span>🔑 Musterlösung</span>
+            <svg class="ms-chevron ml-auto h-5 w-5 text-gray-400 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </summary>
+          <div id="model-solution" class="markdown-preview-area mt-3"></div>
+          <template id="model-solution-raw">{{ student_solution | tojson }}</template>
+        </details>
+      </div>
+      {% endif %}
+
       <!-- Socratic Hint Section -->
       {% if task.hints_enabled %}
       <div class="card mb-6 bg-red-50 border-blue-200 px-5 py-3 rounded-2xl">
@@ -433,6 +447,10 @@
     /* Sticky-Top unter Main-Nav + Kurs-Tab-Leiste */
     --tab-sticky-top: calc(var(--navbar-height, 60px) + var(--tab-height, 43px));
     }
+  .ms-chevron { transition: transform 0.2s ease; }
+  #model-solution-details[open] .ms-chevron { transform: rotate(180deg); }
+  #model-solution-details[open] > #model-solution { animation: ms-fade-in 0.2s ease; }
+  @keyframes ms-fade-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
   @media (min-width: 1024px) {
     #left-col {
       //scrollbar-width: thin;
@@ -668,6 +686,11 @@
       // Ganzes Dokument → „Quellen“-Liste für @cite:-Zitationen
       renderMarkdown(rawDesc, taskDescEl, { bibliography: true });
     }
+
+    // Freigegebene Musterlösung
+    const solEl = document.getElementById('model-solution');
+    const solRaw = document.getElementById('model-solution-raw');
+    if (solEl && solRaw) renderMarkdown(JSON.parse(solRaw.innerHTML), solEl, { bibliography: true });
 
     // ─── Render existing feedback as Markdown ───────────────────
     document.querySelectorAll('template.markdown-feedback[type="application/json"]').forEach(el => {

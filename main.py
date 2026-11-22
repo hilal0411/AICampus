@@ -66,6 +66,7 @@ from services.auth_service import get_current_user, get_optional_user, hash_pass
 from services.grading_service import max_grading_seconds
 from services import analytics, media_service, import_service, preview_proxy, timeutil, notifications
 from services.media_service import sync_media_usages
+from services.task_release import solution_released
 from services.mc_service import (
     McValidationError,
     parse_mc_data,
@@ -2694,6 +2695,13 @@ async def task_page(
         task_percentile = None
         task_group_avg = None
 
+    # Musterlösung nur an Studenten (bzw. Tutor in Student-Ansicht), wenn freigegeben —
+    # sonst gelangt sie gar nicht erst ins HTML.
+    student_solution = (
+        task.model_solution
+        if (not is_tutor or is_student_view) and solution_released(task, len(my_submissions))
+        else None)
+
     return templates.TemplateResponse(
         template,
         {
@@ -2703,6 +2711,7 @@ async def task_page(
             "courses": courses,
             "selected_course_id": course_id,
             "is_admin": user.role == GlobalUserRole.ADMIN,
+            "student_solution": student_solution,
             "course": {
                 "id": course.id,
                 "name": course.name,
@@ -2722,6 +2731,7 @@ async def task_page(
                 "is_visible": task.is_visible if is_tutor else None,
                 "hints_enabled": task.hints_enabled,
                 "auto_grading_enabled": task.auto_grading_enabled,
+                "solution_release": task.solution_release if is_tutor else None,
                 # Workspace: Main-Datei für alle (Editor-Modus),
                 # Spec/Dataset/Status nur für Tutoren
                 "workspace_main_file": task.workspace_main_file,

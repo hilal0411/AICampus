@@ -226,6 +226,7 @@ class TaskBase(SQLModel):
     display_order: int = Field(default=0)              # Anzeigereihenfolge im Kurs
     hints_enabled: bool = Field(default=True)          # Socratic-Hints fuer Studenten
     auto_grading_enabled: bool = Field(default=True)   # Automatische LLM-Korrektur bei Einreichung (Default: AN; MC wird immer deterministisch bewertet)
+    solution_release: str = Field(default="never", max_length=10)  # Musterlösung für Studenten: never | closed (wenn nicht mehr bearbeitbar) | always
     # Workspace-Aufgaben (task_type=workspace):
     # Skript-basiertes Modell: Run/Tests/Init laufen über Task-Dateien
     # (run.sh, test.sh, .test_private.sh, .init.sh, .init_hidden.sh, .test_solution.sh);
@@ -330,6 +331,7 @@ class TaskCreate(SQLModel):
     display_order: int = Field(default=0)
     hints_enabled: bool = Field(default=True)
     auto_grading_enabled: bool = Field(default=True)
+    solution_release: str = Field(default="never", max_length=10)
     # Workspace-Aufgaben (s. TaskBase)
     workspace_timeout: int = Field(default=900)
     workspace_cpu: float = Field(default=2.0)

@@ -339,6 +339,7 @@ def _task_apply(session: Session, entity: Task, snapshot: dict) -> None:
     entity.is_visible = bool(snapshot.get("is_visible", False))
     entity.hints_enabled = bool(snapshot.get("hints_enabled", True))
     entity.auto_grading_enabled = bool(snapshot.get("auto_grading_enabled", True))
+    entity.solution_release = snapshot.get("solution_release") or "never"
     # Multiple-Choice: mc_data validieren (gleiche Regeln wie
     # create/update_task). Bei Fragen überschreibt die Punkte-Summe der
     # Fragen die eingegebenen Max.-Punkte; bei anderen Typen wird
@@ -578,6 +579,7 @@ def _current_snapshot(entity_type: str, entity) -> dict:
             "is_visible": entity.is_visible,
             "hints_enabled": entity.hints_enabled,
             "auto_grading_enabled": entity.auto_grading_enabled,
+            "solution_release": entity.solution_release,
             "mc_data": entity.mc_data or "",
             # Workspace-Konfig mitsichern: _task_apply setzt engines/image
             # beim Restore bedingungslos aus dem Snapshot.
