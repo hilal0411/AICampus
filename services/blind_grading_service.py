@@ -339,15 +339,19 @@ class RunJob:
     t_start: float = field(default_factory=time.monotonic)
     t_end: Optional[float] = None
     work_s: float = 0.0            # Summe der Dauer aller NEUEN Bewertungen
+    preexisting: int = 0           # beim Start schon vorhandene Läufe (werden übersprungen)
 
     def public(self) -> dict:
         d = {k: v for k, v in self.__dict__.items()
-             if k not in ("cancel", "task", "t_start", "t_end", "work_s")}
+             if k not in ("cancel", "task", "t_start", "t_end", "work_s", "preexisting")}
         new = self.done - self.skipped
         avg = self.work_s / new if new else None
         d["elapsed_s"] = round((self.t_end or time.monotonic()) - self.t_start)
         d["avg_s"] = round(avg, 1) if avg else None
-        d["eta_s"] = round(avg * (self.total - self.done)) if avg and self.status == "running" else None
+        # noch zu bewerten = Rest minus die noch nicht erreichten, schon vorhandenen Läufe
+        todo = max(0, self.total - self.done - max(0, self.preexisting - self.skipped))
+        d["eta_s"] = round(avg * todo) if avg and self.status == "running" else None
+        d["todo_new"] = todo
         return d
 
     def finish(self) -> None:
@@ -371,6 +375,15 @@ async def run_models(course_id: int, endpoints: list[tuple[str, dict]], runs: in
     with Session(engine) as session:
         items = session.exec(select(StudyItem).where(StudyItem.course_id == course_id)).all()
         job.total = len(items) * len(endpoints) * runs
+        item_ids = [i.id for i in items]
+        job.preexisting = len(session.exec(
+            select(StudyModelRating.id)
+            .where(StudyModelRating.item_id.in_(item_ids))  # type: ignore[union-attr]
+            .where(StudyModelRating.model.in_([n for n, _ in endpoints]))  # type: ignore[attr-defined]
+            .where(StudyModelRating.run <= runs)
+            .where(StudyModelRating.prompt_version == prompt_version)
+            .where(StudyModelRating.points != None)  # noqa: E711
+        ).all())
         for name, cfg in endpoints:
             for item in items:
                 for run_no in range(1, runs + 1):
