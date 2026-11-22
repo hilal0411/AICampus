@@ -218,8 +218,10 @@ def endpoint_config(ep: StudyModelEndpoint, timeout: Optional[int] = None) -> di
             "timeout": timeout or ep.timeout_s or 300, "no_think": bool(ep.no_think)}
 
 
-def _is_ollama(url: str) -> bool:
-    return ":11434" in url or "ollama" in url.lower()
+def _is_ollama(url: str, api_key: str = "") -> bool:
+    """Ollama erkennen: Standard-Port, "ollama" in der URL oder API-Key "ollama"
+    (z. B. bei einem SSH-Tunnel auf einen anderen Port)."""
+    return ":11434" in url or "ollama" in url.lower() or api_key.strip().lower() == "ollama"
 
 
 async def _grade_ollama_native(llm, item: StudyItem, cfg: dict, prompt: Optional[str]) -> dict:
@@ -269,7 +271,7 @@ async def _grade_ollama_native(llm, item: StudyItem, cfg: dict, prompt: Optional
 
 async def grade_item(llm, item: StudyItem, cfg: dict, prompt: Optional[str] = None) -> dict:
     """Eine Antwort von einem Modell bewerten lassen (unabhängig, ohne Vor-Feedback)."""
-    if cfg.get("no_think") and _is_ollama(cfg.get("api_url", "")):
+    if cfg.get("no_think") and _is_ollama(cfg.get("api_url", ""), cfg.get("api_key", "") or ""):
         t0 = time.monotonic()
         try:
             res = await _grade_ollama_native(llm, item, cfg, prompt)
