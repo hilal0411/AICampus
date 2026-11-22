@@ -2777,6 +2777,9 @@ async def task_page(
             "my_submissions": my_submissions,
             "latest_points": latest_points,
             "total_attempts": len(my_submissions),
+            # alle Versuche verbraucht → keine Abgabe mehr (analog zur abgelaufenen Deadline)
+            "attempts_exhausted": (task.task_type.value != "extern" and bool(task.max_attempts)
+                                    and len(my_submissions) >= task.max_attempts),
             "task_percentile": task_percentile,
             "task_group_avg": task_group_avg,
             # Preview-Subdomain-Basis (leer/null = aus, s. config)

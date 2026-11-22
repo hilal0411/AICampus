@@ -235,13 +235,30 @@
         </div>
 
       {# Solution-Area je Aufgabentyp (task_solve_text.html etc.) –
-         nach abgelaufener Deadline wird sie komplett ausgeblendet #}
-      {% if deadline_expired(task.deadline) %}
+         nach abgelaufener Deadline oder verbrauchten Versuchen wird sie
+         komplett ausgeblendet #}
+      {% if deadline_expired(task.deadline) and attempts_exhausted %}
+      <div class="card border-red-200 bg-red-50 p-8 rounded-2xl text-center">
+        <div class="text-3xl mb-2">⏰</div>
+        <h2 class="font-semibold text-red-700">Deadline abgelaufen und alle Versuche verbraucht</h2>
+        <p class="text-sm text-red-600 mt-1">
+          Die Abgabefrist ist vorbei und du hast alle {{ task.max_attempts }} Versuche verwendet — es können keine weiteren Antworten eingereicht werden.
+        </p>
+      </div>
+      {% elif deadline_expired(task.deadline) %}
       <div class="card border-red-200 bg-red-50 p-8 rounded-2xl text-center">
         <div class="text-3xl mb-2">⏰</div>
         <h2 class="font-semibold text-red-700">Deadline abgelaufen</h2>
         <p class="text-sm text-red-600 mt-1">
           Die Abgabefrist ist vorbei — es können keine weiteren Antworten eingereicht werden.
+        </p>
+      </div>
+      {% elif attempts_exhausted %}
+      <div class="card border-red-200 bg-red-50 p-8 rounded-2xl text-center">
+        <div class="text-3xl mb-2">🔒</div>
+        <h2 class="font-semibold text-red-700">Alle Versuche verbraucht</h2>
+        <p class="text-sm text-red-600 mt-1">
+          Du hast alle {{ task.max_attempts }} Versuche verwendet — es können keine weiteren Antworten eingereicht werden.
         </p>
       </div>
       {% else %}
@@ -853,7 +870,7 @@
     {# Nur wenn die Solution-Area gerendert wird — sonst referenziert das
        JS auf nicht existierende Elemente (Deadline abgelaufen) und
        bricht mit "Cannot read properties of null" ab. #}
-    {% if not deadline_expired(task.deadline) %}
+    {% if not deadline_expired(task.deadline) and not attempts_exhausted %}
     {% block solve_scripts %}{% endblock %}
     {% endif %}
 
