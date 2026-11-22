@@ -2793,6 +2793,101 @@ async def task_page(
     )
 
 
+@app.get("/courses/{course_id}/tasks/{task_id}/print")
+async def task_print_page(
+    course_id: int,
+    task_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """PDF-Export einer Aufgabe (Studierenden-Sicht): Aufgabenstellung, eigene
+    letzte Einreichung, Feedback und — falls freigegeben — Musterlösung.
+    Nutzt die Print-Seite des Skript-Exports (script_print.html)."""
+    course = session.get(Course, course_id)
+    task = session.get(Task, task_id)
+    if not course or not task or task.course_id != course_id:
+        raise HTTPException(404, "Aufgabe nicht gefunden.")
+    membership = session.exec(
+        select(UserCourse)
+        .where(UserCourse.user_id == user.id)
+        .where(UserCourse.course_id == course_id)
+    ).first()
+    if not membership:
+        raise HTTPException(403, "Kein Zugriff.")
+    is_tutor = membership.role_in_course in (CourseRole.PROF, CourseRole.TUTOR)
+    if not is_tutor and not task.is_visible:
+        raise HTTPException(404, "Aufgabe nicht gefunden oder noch nicht freigeschaltet.")
+
+    subs = session.exec(
+        select(Submission)
+        .where(Submission.task_id == task.id)
+        .where(Submission.student_id == user.id)
+        .order_by(Submission.submitted_at.desc())  # type: ignore[attr-defined]
+    ).all()
+    ttype = task.task_type.value
+    sub_data = None
+    feedback = []
+    points = None
+    if subs:
+        sub = subs[0]
+        sub_data = {
+            "number": sub.attempt_number,
+            "submitted_at": timeutil.utc_iso(sub.submitted_at),
+            "solution": sub.solution if ttype in ("text", "upload", "workspace", "extern") else None,
+            "upload_file": sub.upload_file,
+            "has_workspace": sub.workspace_snapshot is not None,
+            "mc": None,
+        }
+        if ttype == "mc" and sub.mc_result:
+            try:
+                res = json.loads(sub.mc_result)
+                stems = [q.get("question", "") for q in parse_mc_data(task.mc_data)["questions"]]
+                sub_data["mc"] = [
+                    {"question": stems[q["index"]] if q["index"] < len(stems) else "",
+                     "points": q["points"], "earned": q["earned"], "options": q["options"]}
+                    for q in res.get("questions", [])]
+            except (ValueError, KeyError, McValidationError):
+                sub_data["mc"] = None
+        human = [fb for fb in sub.feedback_list if fb.source.value == "human"]
+        pts_src = human or list(sub.feedback_list)
+        points = max((fb.points_earned for fb in pts_src), default=None)
+        feedback = [
+            {"giver": fb.giver.name if fb.giver else "LLM", "source": fb.source.value,
+             "points": fb.points_earned, "comment": fb.comment or ""}
+            for fb in sub.feedback_list]
+
+    data = {
+        "type": ttype,
+        "max_points": task.max_points,
+        "points": points,
+        "attempts": len(subs),
+        "max_attempts": task.max_attempts,
+        "deadline": timeutil.deadline_iso(task.deadline),
+        "description": task.description or "",
+        "submission": sub_data,
+        "feedback": feedback,
+        "model_solution": task.model_solution if solution_released(task, len(subs)) else None,
+    }
+    ctx = {
+        "request": request,
+        "page_title": f"{course.name} - {task.title}",
+        "current_user": _user_ctx(user, membership.role_in_course.value),
+        "courses": _get_user_courses(user, session),
+        "selected_course_id": course_id,
+        "is_admin": user.role == GlobalUserRole.ADMIN,
+        "course": {"id": course.id, "name": course.name,
+                   "description": course.description, "short_info": course.short_info},
+        "section": {"id": task.id, "title": task.title, "header": f"Aufgabe · {task.title}"},
+        "chapter_num": None,
+        "is_tutor": is_tutor,
+        "back_url": f"/courses/{course_id}/tasks/{task_id}",
+        "back_label": "← Zur Aufgabe",
+        "print_data": data,
+    }
+    return templates.TemplateResponse("student/task_print.html", ctx)
+
+
 @app.get("/courses/{course_id}/overview")
 async def overview_page(
     course_id: int,

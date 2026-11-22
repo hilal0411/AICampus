@@ -71,6 +71,7 @@ _PAGE_RULES: list[tuple[re.Pattern, str, Optional[int]]] = [
     (re.compile(r"^/courses/(\d+)/tasks/new$"), "task_new", 1),
     (re.compile(r"^/courses/(\d+)/tasks/(\d+)$"), "task", 1),
     (re.compile(r"^/courses/(\d+)/tasks/(\d+)/students/(\d+)/review$"), "review", 1),
+    (re.compile(r"^/courses/(\d+)/tasks/(\d+)/print$"), "task_pdf", 1),
     (re.compile(r"^/courses/(\d+)/script$"), "script", 1),
     (re.compile(r"^/courses/(\d+)/script/(\d+)$"), "script_section", 1),
     (re.compile(r"^/courses/(\d+)/script/(\d+)/print$"), "script_pdf", 1),

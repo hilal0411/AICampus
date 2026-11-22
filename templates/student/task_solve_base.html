@@ -81,6 +81,9 @@
         ⏰ Deadline{% if dl_expired %} abgelaufen{% else %}: <span data-ts="{{ deadline_iso(task.deadline) }}"></span>{% endif %}
       </span>
       {% endif %}
+      <a href="/courses/{{ course.id }}/tasks/{{ task.id }}/print" target="_blank" rel="noopener"
+         class="badge px-2 py-0.5 rounded bg-gray-100 text-gray-600 hover:bg-gray-200 transition"
+         title="Aufgabe als PDF herunterladen (Aufgabenstellung, letzte Lösung, Feedback, ggf. Musterlösung)">⬇️ PDF</a>
     </div>
   </div>
 
