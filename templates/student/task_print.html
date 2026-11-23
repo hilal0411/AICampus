@@ -1,0 +1,104 @@
+{% extends "course/script_print.html" %}
+
+{# ─────────────────────────────────────────────────────────────────────
+   Aufgaben-PDF (Studierende): nutzt die Print-Seite des Skript-Exports
+   (Toolbar, A4-Layout, Laufkopf, Applet-Einfrieren) und ersetzt nur den
+   Render-Block. Kontext von main.task_print_page: wie script_print.html
+   + print_data (Aufgabenstellung, eigene letzte Einreichung, Feedback,
+   Musterlösung nur wenn freigegeben).
+   ───────────────────────────────────────────────────────────────────── #}
+
+{% block extra_head %}
+{{ super() }}
+<style>
+  .tp-meta { color: #6b7280; font-size: 0.85rem; margin: -1rem 0 1.25rem; }
+  .tp-h { font-size: 1.15rem; font-weight: 700; color: #111827; margin: 1.5rem 0 0.5rem;
+          padding-bottom: 0.25rem; border-bottom: 1px solid #e5e7eb; break-after: avoid; }
+  .tp-sub { font-size: 0.8rem; font-weight: 600; color: #6b7280; margin: 1rem 0 0.25rem; break-after: avoid; }
+  .tp-note { color: #6b7280; font-style: italic; }
+  .tp-mcq { margin: 0.75rem 0; break-inside: avoid; }
+  .tp-opt { display: flex; gap: 0.5rem; align-items: baseline; }
+  .tp-opt > div { flex: 1; min-width: 0; }
+  .tp-opt-fb { font-size: 0.8rem; color: #6b7280; margin-left: 1.5rem; }
+</style>
+{% endblock %}
+
+{% block spr_render %}
+      const TP = {{ print_data | tojson }};
+      const el = (tag, cls, text) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = text;
+        return n;
+      };
+      // Container ZUERST einhängen, dann rendern (KaTeX/Xrefs brauchen ein
+      // angehängtes Element — wie auf der Aufgabenseite).
+      const mdBlock = async (md, parent, opts, cls) => {
+        const d = el('div', cls);
+        parent.appendChild(d);
+        await renderMarkdown(md, d, opts || {});
+        return d;
+      };
+
+      document.getElementById('spr-title').innerHTML = renderCaptionMath(SECTION_TITLE);
+
+      // Meta-Zeile: Typ · Punkte · Versuche · Deadline
+      const TYPES = { text: 'Text', mc: 'Multiple Choice', upload: 'Upload', workspace: 'Workspace', extern: 'Extern' };
+      const meta = [TYPES[TP.type] || TP.type];
+      meta.push(TP.points != null ? `${TP.points} / ${TP.max_points} Punkte` : `${TP.max_points} Punkte`);
+      meta.push(`${TP.attempts}${TP.max_attempts ? ' / ' + TP.max_attempts : ''} Versuche`);
+      if (TP.deadline) meta.push('Deadline: ' + new Date(TP.deadline).toLocaleString('de-DE'));
+      sprContent.appendChild(el('div', 'tp-meta', meta.join(' · ')));
+
+      // Aufgabenstellung
+      sprContent.appendChild(el('h2', 'tp-h', 'Aufgabenstellung'));
+      await mdBlock(TP.description, sprContent, { bibliography: true });
+
+      // Eigene letzte Einreichung
+      const sub = TP.submission;
+      if (sub) {
+        const when = sub.submitted_at ? ' · ' + new Date(sub.submitted_at).toLocaleString('de-DE') : '';
+        sprContent.appendChild(el('h2', 'tp-h', `Meine Lösung (Versuch ${sub.number}${when})`));
+        if (sub.mc) {
+          for (const [i, q] of sub.mc.entries()) {
+            const box = el('div', 'tp-mcq');
+            sprContent.appendChild(box);
+            box.appendChild(el('div', 'tp-sub', `Frage ${i + 1} (${q.earned} / ${q.points} P.)`));
+            if (q.question) await mdBlock(q.question, box);
+            for (const o of q.options) {
+              const row = el('div', 'tp-opt');
+              box.appendChild(row);
+              row.appendChild(el('span', null, o.selected ? '☑' : '☐'));
+              const txt = await mdBlock(o.text, row);
+              if (o.selected) txt.style.fontWeight = '600';
+              row.appendChild(el('span', null, o.status === 'tp' ? '✓' : o.status === 'fp' ? '✗' : o.status === 'fn' ? '(richtig)' : ''));
+              // Feedback-Logik wie in renderMcResultCard (Aufgabenseite)
+              const fbText = o.feedback || (o.status === 'tn' ? '' : (o.correct ? 'Richtig' : 'Falsch'));
+              if (fbText && (q.multi_select ? true : o.selected)) await mdBlock(fbText, box, {}, 'tp-opt-fb');
+            }
+          }
+        } else if (TP.type === 'upload') {
+          sprContent.appendChild(el('p', null, 'Datei: ' + (sub.upload_file || '—')));
+        } else if (TP.type === 'workspace') {
+          sprContent.appendChild(el('p', 'tp-note', 'Workspace-Abgabe — die Dateien sind nicht Teil dieses PDFs.'));
+        } else {
+          await mdBlock(sub.solution || '(kein Ergebnis vorhanden)', sprContent, { bibliography: true });
+        }
+      }
+
+      // Feedback (Kommentare; leere z. B. bei MC werden übersprungen)
+      const fbs = TP.feedback.filter((f) => f.comment && f.comment.trim());
+      if (fbs.length) {
+        sprContent.appendChild(el('h2', 'tp-h', 'Feedback'));
+        for (const f of fbs) {
+          sprContent.appendChild(el('div', 'tp-sub', `${f.source === 'human' ? '👤 ' + f.giver : '🤖 LLM'} · ${f.points} Punkte`));
+          await mdBlock(f.comment, sprContent);
+        }
+      }
+
+      // Musterlösung (nur wenn freigegeben)
+      if (TP.model_solution) {
+        sprContent.appendChild(el('h2', 'tp-h', '🔑 Musterlösung'));
+        await mdBlock(TP.model_solution, sprContent, { bibliography: true });
+      }
+{% endblock %}

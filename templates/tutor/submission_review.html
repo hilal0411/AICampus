@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/icons.html" import chevron %}
 
 {% block content %}
 <div class="max-w-7xl mx-auto">
@@ -16,7 +17,7 @@
         <a href="/courses/{{ course_id }}/tasks/{{ prev_task.id }}/students/{{ student_id }}/review{{ review_qs }}"
            class="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-300
                   text-gray-700 hover:bg-gray-50 hover:border-gray-400 transition-colors mr-2" style="height:stretch">
-          <span class="text-lg">←</span>
+          {{ chevron('left') }}
           <div class="flex flex-col items-start">
             <span class="text-xs text-gray-500">Vorherige Aufgabe</span>
             <span class="text-sm font-medium">{{ prev_task.title }}</span>
@@ -34,7 +35,7 @@
             <span class="text-xs text-gray-500">Nächste Aufgabe</span>
             <span class="text-sm font-medium">{{ next_task.title }}</span>
           </div>
-          <span class="text-lg">→</span>
+          {{ chevron('right') }}
         </a>
       {% else %}
         <div></div>
@@ -80,8 +81,13 @@
 
       <!-- Musterlösung -->
       <div id="model-solution-card" class="card hidden">
-        <h3 class="text-sm font-semibold text-purple-700 mb-2">🔑 Musterlösung (versteckt für Studenten)</h3>
-        <div id="model-solution" class="markdown-preview-area"></div>
+        <details id="model-solution-details" open>
+          <summary class="flex items-center gap-3 cursor-pointer select-none list-none text-sm font-semibold text-purple-700 hover:text-purple-900 [&::-webkit-details-marker]:hidden">
+            <span>🔑 Musterlösung</span>
+            <svg class="ms-chevron ml-auto h-5 w-5 text-gray-400 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </summary>
+          <div id="model-solution" class="markdown-preview-area mt-3"></div>
+        </details>
       </div>
 
     </div>
@@ -108,13 +114,13 @@
               </select>
             </div>
             <div class="flex gap-2 flex-shrink-0">
-              <button id="prev-student-btn" disabled
-                      class="px-3 py-2 rounded-lg border border-gray-300 text-gray-500 hover:bg-gray-50 hover:border-gray-400 transition text-sm disabled:opacity-40 disabled:cursor-not-allowed">
-                ←
+              <button id="prev-student-btn" disabled aria-label="Vorheriger Student"
+                      class="px-2 py-2 rounded-lg border border-gray-300 text-gray-500 hover:bg-gray-50 hover:border-gray-400 transition disabled:opacity-40 disabled:cursor-not-allowed">
+                {{ chevron('left') }}
               </button>
-              <button id="next-student-btn" disabled
-                      class="px-3 py-2 rounded-lg border border-gray-300 text-gray-500 hover:bg-gray-50 hover:border-gray-400 transition text-sm disabled:opacity-40 disabled:cursor-not-allowed">
-                →
+              <button id="next-student-btn" disabled aria-label="Nächster Student"
+                      class="px-2 py-2 rounded-lg border border-gray-300 text-gray-500 hover:bg-gray-50 hover:border-gray-400 transition disabled:opacity-40 disabled:cursor-not-allowed">
+                {{ chevron('right') }}
               </button>
             </div>
           </div>
@@ -192,6 +198,10 @@
     --tab-height: 43px;
     --tab-sticky-top: calc(var(--navbar-height, 60px) + var(--tab-height, 43px) + 0.5rem);
   }
+  .ms-chevron { transition: transform 0.2s ease; }
+  #model-solution-details[open] .ms-chevron { transform: rotate(180deg); }
+  #model-solution-details[open] > #model-solution { animation: ms-fade-in 0.2s ease; }
+  @keyframes ms-fade-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
   {% if task_type == 'text' %}
   .solution-container {
     margin-top: 0.25rem;

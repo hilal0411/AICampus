@@ -71,6 +71,7 @@ _PAGE_RULES: list[tuple[re.Pattern, str, Optional[int]]] = [
     (re.compile(r"^/courses/(\d+)/tasks/new$"), "task_new", 1),
     (re.compile(r"^/courses/(\d+)/tasks/(\d+)$"), "task", 1),
     (re.compile(r"^/courses/(\d+)/tasks/(\d+)/students/(\d+)/review$"), "review", 1),
+    (re.compile(r"^/courses/(\d+)/tasks/(\d+)/print$"), "task_pdf", 1),
     (re.compile(r"^/courses/(\d+)/script$"), "script", 1),
     (re.compile(r"^/courses/(\d+)/script/(\d+)$"), "script_section", 1),
     (re.compile(r"^/courses/(\d+)/script/(\d+)/print$"), "script_pdf", 1),
@@ -577,6 +578,77 @@ def hint_usage(days: int, course_id: Optional[int] = None) -> dict[str, Any]:
         "errors": int(row[3] or 0) if row else 0,
         "daily": out_daily,
         "top_tasks": [
+            {"title": r[0], "count": r[1], "students": r[2]} for r in top
+        ],
+    }
+
+
+def script_question_usage(days: int, course_id: Optional[int] = None) -> dict[str, Any]:
+    """Skript-Fragen im Fenster: KPIs, tägliche Serie, Top-Kapitel.
+
+    KI-Antworten = Responses mit source='llm'; Fehler = die Warnzeile aus
+    api/script_questions._llm_initial_answer ("⚠️ Die KI konnte gerade …").
+    course_id: nur Fragen dieses Kurses.
+    """
+    since = _since(days)
+    course_filter = " AND q.course_id = :course_id" if course_id is not None else ""
+    params: dict[str, Any] = {"since": since}
+    if course_id is not None:
+        params["course_id"] = course_id
+    with Session(engine) as session:
+        row = session.execute(
+            text(
+                "SELECT COUNT(*), COUNT(DISTINCT q.student_id) "
+                "FROM script_questions q WHERE q.created_at >= :since" + course_filter
+            ),
+            params,
+        ).first()
+        resp = session.execute(
+            text(
+                "SELECT COALESCE(SUM(CASE WHEN r.source = 'llm' THEN 1 ELSE 0 END), 0), "
+                "COALESCE(SUM(CASE WHEN r.source = 'llm' AND r.content LIKE '⚠️%' "
+                "THEN 1 ELSE 0 END), 0) "
+                "FROM script_question_responses r "
+                "JOIN script_questions q ON q.id = r.question_id "
+                "WHERE r.created_at >= :since" + course_filter
+            ),
+            params,
+        ).first()
+        daily = session.execute(
+            text(
+                "SELECT date(q.created_at) AS d, COUNT(*) AS n "
+                "FROM script_questions q WHERE q.created_at >= :since" + course_filter
+                + " GROUP BY d"
+            ),
+            params,
+        ).all()
+        top = session.execute(
+            text(
+                "SELECT COALESCE(s.title, 'Allgemeine Fragen'), COUNT(*) AS n, "
+                "COUNT(DISTINCT q.student_id) AS students "
+                "FROM script_questions q "
+                "LEFT JOIN course_script_sections s ON s.id = q.section_id "
+                "WHERE q.created_at >= :since" + course_filter + " "
+                "GROUP BY q.section_id ORDER BY n DESC LIMIT 10"
+            ),
+            params,
+        ).all()
+
+    counts = {str(r[0]): r[1] for r in daily}
+    today = datetime.now().date()
+    out_daily = []
+    for i in range(days - 1, -1, -1):
+        d = today - timedelta(days=i)
+        out_daily.append({"date": d.isoformat(), "count": counts.get(d.isoformat(), 0)})
+
+    return {
+        "days": days,
+        "questions": row[0] if row else 0,
+        "students": row[1] if row else 0,
+        "llm_answers": int(resp[0] or 0) if resp else 0,
+        "errors": int(resp[1] or 0) if resp else 0,
+        "daily": out_daily,
+        "top_sections": [
             {"title": r[0], "count": r[1], "students": r[2]} for r in top
         ],
     }

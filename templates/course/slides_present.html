@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/icons.html" import chevron %}
 
 {# ─────────────────────────────────────────────────────────────────────
    Slide-Deck-Präsentation (Reveal.js) + PDF-Export (?print-pdf).
@@ -81,13 +82,14 @@ body.aicampus-laser * {
 
 {% block content %}
 <div class="present-toolbar">
-  <a href="/courses/{{ course.id }}/slides">← Alle Folien</a>
+  {% if not is_guest %}<a href="/courses/{{ course.id }}/slides" aria-label="Alle Folien" title="Alle Folien (Q)">{{ chevron('left', 'h-5 w-5 align-middle') }}</a>{% endif %}
   <span class="present-title">{{ deck.title }}</span>
   {% if is_tutor %}
-  <a id="edit-deck-link" href="/courses/{{ course.id }}/slides/{{ deck.id }}" title="Slide-Deck bearbeiten">✏️ Edit</a>
+  <a id="invite-qr-link" href="#" onclick="aicampusInvite(); return false;" title="Einladungslink (QR) anzeigen (I)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="display:inline-block;vertical-align:-3px"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20h1v1h-1z"/></svg> Invite</a>
+  <a id="edit-deck-link" href="/courses/{{ course.id }}/slides/{{ deck.id }}" title="Slide-Deck bearbeiten (E)">✏️ Edit</a>
   {% endif %}
-  <button id="fullscreen-btn" title="Vollbild (oder F)">⛶</button>
-  <a id="pdf-link" href="/courses/{{ course.id }}/slides/{{ deck.id }}/present?print-pdf" target="_blank">⬇️ PDF</a>
+  {% if not is_guest %}<a id="pdf-link" href="/courses/{{ course.id }}/slides/{{ deck.id }}/present?print-pdf" target="_blank" title="Als PDF öffnen">⬇️ PDF</a>{% endif %}
+  <button id="fullscreen-btn" title="Vollbild (F)">⛶</button>
 </div>
 <div class="present-shell" id="present-shell">
   {# Lade-Meldung: sichtbar, bis das Deck gefitet ist (Present: Startfolie
@@ -155,10 +157,15 @@ body.aicampus-laser * {
       <button type="button" data-key="87"><kbd>W</kbd><span>Whiteboard</span></button>
       <button type="button" data-key="76"><kbd>L</kbd><span>Laser-Pointer</span></button>
       <button type="button" data-key="86"><kbd>V</kbd><span id="shortcut-live-label">Live verfolgbar: aus</span></button>
+      <button type="button" data-key="73"><kbd>I</kbd><span>Einladungslink (QR)</span></button>
+      <button type="button" data-key="69"><kbd>E</kbd><span>Slides bearbeiten</span></button>
       <button type="button" data-action="undo"><kbd>Strg</kbd><kbd>Z</kbd><span>Zug zurücknehmen</span></button>
       <button type="button" data-action="redo"><kbd>Strg</kbd><kbd>Y</kbd><span>Zug wiederholen</span></button>
       {% endif %}
       <button type="button" data-key="79"><kbd>O</kbd><span>Overview</span></button>
+      {% if not is_guest %}
+      <button type="button" data-key="81"><kbd>Q</kbd><span>Zurück zu „Alle Folien“</span></button>
+      {% endif %}
       <button type="button" data-key="80"><kbd>←</kbd><kbd>P</kbd><span>Previous Slide</span></button>
       <button type="button" data-key="78"><kbd>→</kbd><kbd>N</kbd><span>Next Slide</span></button>
       <button type="button" data-key="36"><kbd>Home</kbd><span>First Slide</span></button>
@@ -173,6 +180,7 @@ body.aicampus-laser * {
 <script src="{{ asset('js/slides.js') }}"></script>
 {# Live-Notizen (Stift/Whiteboard/Laser): WS-Sync-Kern + Viewer (Studierende,
    Laser, Folgen) — docs/LLM-plans/slide-annotations-live-share.md #}
+<script src="{{ asset('js/slide-overview-nav.js') }}"></script>
 <script src="{{ asset('js/slide-live.js') }}"></script>
 <script src="{{ asset('js/slide-live-viewer.js') }}"></script>
 <script src="{{ asset('js/slide-notes-print.js') }}"></script>
@@ -189,6 +197,9 @@ body.aicampus-laser * {
    Patches (AICAMPUS PATCH-Markierungen): HiDPI-Canvas, Undo, Farbfelder/
    Board-Handle ohne Font Awesome. #}
 <script src="{{ asset('vendor/reveal/plugin/chalkboard/plugin.js') }}"></script>
+{# Einladungslink (Taste I): Zugriffs-Dropdown + QR-Code #}
+<script src="{{ asset('js/deck-access-menu.js') }}"></script>
+<script src="{{ asset('vendor/qrcode.min.js') }}"></script>
 {% endif %}
 <script>
   // Global für den Markdown-Renderer (Xrefs @sec:/@task: → Skript-Ref-Map)
@@ -199,7 +210,8 @@ body.aicampus-laser * {
   const FOOTER_ENABLED = {{ "true" if slides_theme.footer else "false" }};
   const SLIDE_THEME = {{ slides_theme | tojson }}; // aufgelöstes Theme (Seitenverhältnis …)
   const HAS_NOTES = {{ "true" if is_tutor else "false" }}; // Notes-Plugin nur für Tutoren/Profs
-  const USER_ID = {{ current_user.id }};
+  const USER_ID = {{ current_user.id if current_user else 0 }};
+  const IS_GUEST = {{ "true" if is_guest else "false" }}; // Externer mit Einladungslink (Studi-Ansicht ohne Account)
   // Live-Notizen aus: Diagnose (?nolive) und Speaker-View-Vorschauen (?receiver) — letztere dürfen weder
   // eine eigene Verbindung aufbauen noch die Position (Presence) des Dozenten überschreiben.
   const LIVE_OFF = /[?&](nolive|receiver)\b/.test(location.search);
@@ -969,6 +981,129 @@ function aicampusAskLive() {
 }
 let aicampusLiveAsked = false;
 
+// Einladungslink (Taste I, nur Dozenten): QR + Link für Externe ohne Account, Zugriffsstufe
+// (Dropdown), neuer Link, Zuschauerzahl. Siehe docs/LLM-plans/slide-invite-link-plan.md.
+let aicampusInviteClose = null;
+async function aicampusInvite() {
+  if (aicampusInviteClose) return aicampusInviteClose();
+  const L = window.aicampusLive;
+  const base = `/api/courses/${courseId}/slides/${DECK_ID}/invite`;
+  const api = async (method, body) => {
+    const r = await fetch(base + (method === "POST" ? "/regenerate" : ""), {
+      method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || "Fehler.");
+    return d;
+  };
+  let data;
+  try { data = await api("GET"); } catch (e) { aicampusToast("Einladungslink: " + e.message); return; }
+
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font-family:sans-serif";
+  const card = document.createElement("div");
+  card.style.cssText = "background:#fff;color:#111;border-radius:12px;padding:18px 20px;width:340px;max-width:92vw;box-shadow:0 10px 40px rgba(0,0,0,.4)";
+  const iconBtn = "border:0;background:none;cursor:pointer;padding:4px;display:inline-flex;color:#9ca3af";
+  card.innerHTML = '<div style="display:flex;align-items:center;gap:6px;margin-bottom:12px">'
+    + '<div style="font-weight:600;font-size:17px;flex:1">Zuschauer einladen</div>'
+    + `<button type="button" data-deck-access data-kind="invite" data-course="${courseId}" data-deck="${DECK_ID}" data-level="${data.level}" style="${iconBtn}"></button>`
+    + `<button type="button" id="inv-regen" title="Neuen Link erzeugen (der alte wird ungültig)" style="${iconBtn}">`
+    + '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg></button></div>'
+    + '<div id="inv-qr" style="width:100%;aspect-ratio:1;box-sizing:border-box;padding:10px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;display:flex;align-items:center;justify-content:center;text-align:center;color:#6b7280;font-size:14px"></div>'
+    + '<div style="display:flex;gap:6px;margin-top:12px"><input id="inv-url" readonly style="flex:1;min-width:0;font-size:12px;padding:6px 8px;border:1px solid #d1d5db;border-radius:8px;color:#374151">'
+    + '<button type="button" id="inv-copy" style="padding:6px 12px;border-radius:8px;font-size:13px;cursor:pointer;border:1px solid #d1d5db;background:#fff">Kopieren</button></div>'
+    + '<div id="inv-info" style="font-size:12px;color:#6b7280;margin-top:10px;text-align:center"></div>';
+  box.appendChild(card);
+  const $ = (id) => card.querySelector(id);
+  const levelBtn = $("[data-deck-access]"), qr = $("#inv-qr"), url = $("#inv-url"), info = $("#inv-info"), regen = $("#inv-regen");
+
+  const renderGuests = () => {
+    const n = L.guests || 0;
+    info.textContent = armed ? "Nochmal klicken: der alte Link wird ungültig"
+      : data.level === "off" ? "" : n === 1 ? "1 Zuschauer verbunden" : `${n} Zuschauer verbunden`;
+    info.style.color = armed ? "#dc2626" : "#6b7280";
+  };
+  const render = () => {
+    url.value = data.url;
+    qr.innerHTML = "";
+    if (data.level === "off") qr.textContent = "Link ungültig – niemand kann beitreten";
+    else if (window.QRCode) {   // volle Breite des Popups (340 − 2·10 Padding − 2 Rand); bei schmalen Screens skaliert die Grafik mit
+      new QRCode(qr, { text: data.url, width: 318, height: 318, correctLevel: QRCode.CorrectLevel.M });
+      qr.querySelectorAll("img,canvas").forEach((el) => { el.style.maxWidth = "100%"; el.style.height = "auto"; });
+    }
+    url.style.opacity = qr.style.opacity = data.level === "off" ? ".4" : "1";
+    renderGuests();
+  };
+  let armed = false, armTimer = null;
+  L.guests = data.guests || L.guests || 0;
+  render();
+  aicampusDeckAccess.init(card);
+  levelBtn.addEventListener("access-change", (e) => { data.level = e.detail.level; data.url = e.detail.data.url || data.url; render(); });
+  regen.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      regen.style.color = "#dc2626";
+      armTimer = setTimeout(() => { armed = false; regen.style.color = ""; renderGuests(); }, 3000);
+      return renderGuests();
+    }
+    clearTimeout(armTimer);
+    armed = false;
+    regen.style.color = "";
+    try { data = await api("POST"); render(); aicampusToast("Neuer Link erzeugt"); } catch (e) { aicampusToast("Fehler: " + e.message); }
+  });
+  $("#inv-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(data.url); }
+    catch { url.select(); document.execCommand("copy"); }
+    aicampusToast("Link kopiert");
+  });
+  url.addEventListener("focus", () => url.select());
+  const onGuests = () => { if (box.isConnected && !armed) renderGuests(); };
+  L.on("guests", onGuests);
+
+  // Esc / I / Klick daneben schließt; übrige Tasten erreichen Reveal nicht (kein Blättern hinter dem Popup)
+  const onKey = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape" && document.querySelector("[data-deck-access-menu]")) return;   // schließt zuerst das Dropdown
+    if (e.key === "Escape" || e.keyCode === 73) { e.preventDefault(); e.stopPropagation(); return aicampusInviteClose(); }
+    if (!/^(input|textarea)$/i.test(e.target.tagName || "")) e.stopPropagation();
+  };
+  aicampusInviteClose = () => {
+    document.removeEventListener("keydown", onKey, true);
+    clearTimeout(armTimer);
+    box.remove();
+    aicampusInviteClose = null;
+  };
+  box.addEventListener("click", (ev) => { if (ev.target === box) aicampusInviteClose(); });
+  document.addEventListener("keydown", onKey, true);
+  document.body.appendChild(box);
+}
+
+// Gast (Einladungslink): Link wurde deaktiviert/erneuert (oder Deck voll) → Hinweis statt stiller Reconnect-Schleife
+let aicampusGuestBound = false;
+function aicampusGuestBind() {
+  if (aicampusGuestBound) return;
+  aicampusGuestBound = true;
+  // Deck geändert (Signal über den WebSocket; Gäste haben keinen SSE-Stream) → Remount auf der aktuellen Folie
+  let timer = null, pending = false;
+  const remount = () => { pending = false; aicampusMountDeck(); };
+  aicampusLive.on("content", (m) => {
+    if (m.origin_media) (window.aicampusMediaBusts = window.aicampusMediaBusts || {})[m.origin_media] = Date.now();
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (document.hidden) pending = true; else remount(); }, 700);   // Edit-Serien → ein Reload
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && pending) remount(); });
+  aicampusLive.on("revoked", (code) => {
+    const o = document.createElement("div");
+    o.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(17,24,39,.94);color:#fff;display:flex;align-items:center;justify-content:center;text-align:center;font-family:sans-serif;padding:24px";
+    o.innerHTML = '<div><div style="font-size:20px;font-weight:600;margin-bottom:8px"></div><div style="color:#d1d5db"></div></div>';
+    o.firstChild.firstChild.textContent = code === 4429 ? "Zu viele Zuschauer" : "Einladungslink nicht mehr gültig";
+    o.firstChild.lastChild.textContent = code === 4429
+      ? "Für diese Präsentation sind gerade zu viele Zuschauer verbunden. Bitte versuche es später erneut."
+      : "Der Link wurde deaktiviert oder erneuert. Bitte frag die vortragende Person nach dem aktuellen Link.";
+    document.body.appendChild(o);
+  });
+}
+
 let aicampusLiveInited = false;
 let aicampusSlideDims = { w: 960, h: 540 }; // Folien-Config-Raum (Laser-/Stiftgröße)
 async function aicampusDoMount() {
@@ -1040,7 +1175,7 @@ async function aicampusDoMount() {
     aicampusLive.setDeck(slidesEl);
     if (!aicampusLiveInited) {
       aicampusLiveInited = true;
-      aicampusLive.init({ courseId, deckId: DECK_ID, tutor: HAS_NOTES, userId: USER_ID, slideW: SLIDE_W, slideH: SLIDE_H });
+      aicampusLive.init({ courseId, deckId: DECK_ID, tutor: HAS_NOTES, guest: IS_GUEST, userId: USER_ID, slideW: SLIDE_W, slideH: SLIDE_H });
     }
     if (HAS_NOTES) await aicampusLive.seedTutor("aicampus-chalkboard-" + courseId + "-" + DECK_ID);
   }
@@ -1155,6 +1290,18 @@ async function aicampusDoMount() {
       // V gehört dem Live-Verfolgen (Dozenten, s. aicampusLiveTutorBind). Ein
       // benutzerdefinierter Eintrag hat Vorrang vor dem Reveal-Default.
       86: () => {},
+      // E = Slides bearbeiten (nur Dozenten): klickt den „Edit“-Button der Toolbar → springt zur aktuellen Folie.
+      69: (e) => {
+        if (HAS_NOTES && !e.ctrlKey && !e.metaKey) document.getElementById("edit-deck-link")?.click();
+      },
+      // I = Einladungslink (QR) für Externe ohne Account (nur Dozenten).
+      73: (e) => {
+        if (HAS_NOTES && !e.ctrlKey && !e.metaKey) aicampusInvite();
+      },
+      // Q = zurück zur Folienübersicht („← Alle Folien“ in der Toolbar).
+      81: (e) => {
+        if (!IS_GUEST && !e.ctrlKey && !e.metaKey) window.location.href = "/courses/{{ course.id }}/slides";
+      },
       // Space/Enter in der Overview: das markierte Slide öffnen und DORT
       // bleiben. Natives Space würde deactivate() und danach NOCH next()
       // aufrufen → ein Slide zu weit. Außerhalb der Overview exakt das
@@ -1247,9 +1394,10 @@ async function aicampusDoMount() {
     aicampusLiveViewer.mount({
       reveal, root: document.getElementById("reveal-root"), tutor: HAS_NOTES,
       deckId: DECK_ID, courseId, slideW: SLIDE_W, slideH: SLIDE_H,
-      assetBoard: LIVE_BOARD_BG, board: BOARD_THEME, selfUserId: USER_ID,
+      assetBoard: LIVE_BOARD_BG, board: BOARD_THEME, selfUserId: USER_ID, guest: IS_GUEST,
     });
     if (HAS_NOTES) aicampusLiveTutorBind();
+    if (IS_GUEST) aicampusGuestBind();
     // Dozent startet die Präsentation (nicht bei Remounts/Speaker-View): Live-Verfolgen erlauben?
     if (HAS_NOTES && !isLive && !aicampusLiveAsked && DECK_VISIBLE && !/receiver/i.test(window.location.search)) {
       aicampusLiveAsked = true;
@@ -1513,84 +1661,8 @@ aicampusWatchContent(courseId, async (data) => {
   });
 })();
 </script>
-{# Overview: durch das Deck scrollen (Mausrad/Touchpad) und per Touch-Drag ziehen —
-   statt „ein Slide pro Wisch“. Lesereihenfolge: Stapel von oben nach unten, danach der
-   nächste Stapel; gibt es in y-Richtung keinen Nachbarn, geht es in x-Richtung weiter. #}
+{# Overview: Scrollen (Mausrad/Touchpad) + Touch-Drag — static/js/slide-overview-nav.js #}
 <script>
-(function () {
-  const ovr = () => (aicampusCurrentReveal && aicampusCurrentReveal.isOverview() ? aicampusCurrentReveal : null);
-  const onUi = (e) => e.target.closest && e.target.closest(".present-shortcuts, .present-toolbar");
-
-  // Ein Schritt: axis "x" (links/rechts) oder "y" (oben/unten), dir = ±1
-  function step(axis, dir) {
-    const r = ovr();
-    if (!r) return;
-    const rt = r.availableRoutes();
-    if (axis === "y" && (dir > 0 ? rt.down : rt.up)) return dir > 0 ? r.down() : r.up();
-    if (dir > 0 ? !rt.right : !rt.left) return;
-    if (axis === "x") return dir > 0 ? r.right() : r.left();
-    // y ohne Nachbar: erstes Slide des nächsten Stapels bzw. letztes des vorherigen
-    const i = r.getIndices().h + dir;
-    const col = r.getHorizontalSlides()[i];
-    r.slide(i, dir > 0 ? 0 : Math.max(0, col.querySelectorAll(":scope > section").length - 1));
-  }
-  const steps = (axis, n) => { for (let i = 0; i < Math.min(5, Math.abs(n)); i++) step(axis, Math.sign(n)); };
-
-  // ── Mausrad / Touchpad ─────────────────────────────────────────────
-  const WHEEL_STEP = 80;       // px Scrollweg je Slide (eine Mausrad-Raste ≈ 100)
-  let acc = { x: 0, y: 0 }, lastWheel = 0;
-  document.addEventListener("wheel", (e) => {
-    if (!ovr() || e.ctrlKey || onUi(e)) return;
-    e.preventDefault();
-    if (e.timeStamp - lastWheel > 250) acc = { x: 0, y: 0 };   // Pause → Rest verwerfen
-    lastWheel = e.timeStamp;
-    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-    acc.x += e.deltaX * k;
-    acc.y += e.deltaY * k;
-    for (const ax of ["y", "x"]) {
-      const n = Math.trunc(acc[ax] / WHEEL_STEP);
-      if (n) { acc[ax] -= n * WHEEL_STEP; steps(ax, n); }
-    }
-  }, { passive: false });
-
-  // ── Touch-Drag ─────────────────────────────────────────────────────
-  // Abstand zweier Kacheln auf dem Bildschirm (Kachel + Rand) = Ziehweg je Slide
-  function pitch() {
-    const r = ovr(), { h, v } = r.getIndices();
-    const cur = r.getCurrentSlide().getBoundingClientRect();
-    let w = cur.width * 1.1, ht = cur.height * 1.1;
-    const hs = r.getHorizontalSlides(), nb = hs[h + 1] || hs[h - 1];
-    if (nb) w = Math.abs(nb.getBoundingClientRect().left - hs[h].getBoundingClientRect().left) || w;
-    const vs = [...hs[h].querySelectorAll(":scope > section")], nv = vs[v + 1] || vs[v - 1];
-    if (nv) ht = Math.abs(nv.getBoundingClientRect().top - vs[v].getBoundingClientRect().top) || ht;
-    return { w: Math.max(40, w), h: Math.max(40, ht) };
-  }
-  let t = null, noClick = false;
-  document.addEventListener("touchstart", (e) => {
-    t = null;
-    if (!ovr() || e.touches.length !== 1 || onUi(e)) return;
-    const p = e.touches[0];
-    t = { x: p.clientX, y: p.clientY, nx: 0, ny: 0, drag: false, pitch: pitch() };
-  }, { capture: true, passive: true });
-  document.addEventListener("touchmove", (e) => {
-    if (!t || !ovr()) return;
-    const p = e.touches[0], dx = p.clientX - t.x, dy = p.clientY - t.y;
-    if (!t.drag && Math.hypot(dx, dy) < 12) return;
-    t.drag = true;
-    e.preventDefault();
-    e.stopImmediatePropagation();     // Reveal's Ein-Slide-Swipe unterdrücken
-    // Finger nach links/oben = vorwärts; Schritte gemäß Gesamt-Ziehweg seit Berührungsbeginn
-    const nx = Math.trunc(-dx / t.pitch.w), ny = Math.trunc(-dy / t.pitch.h);
-    if (ny !== t.ny) { steps("y", ny - t.ny); t.ny = ny; }
-    if (nx !== t.nx) { steps("x", nx - t.nx); t.nx = nx; }
-  }, { capture: true, passive: false });
-  const endTouch = () => {
-    if (t && t.drag) { noClick = true; setTimeout(() => { noClick = false; }, 400); }   // Drag ≠ Klick auf eine Kachel
-    t = null;
-  };
-  document.addEventListener("touchend", endTouch, true);
-  document.addEventListener("touchcancel", endTouch, true);
-  document.addEventListener("click", (e) => { if (noClick) { e.stopPropagation(); e.preventDefault(); } }, true);
-})();
+aicampusOverviewNav({ get: () => aicampusCurrentReveal });
 </script>
 {% endblock %}

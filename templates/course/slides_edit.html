@@ -39,6 +39,7 @@
 <style>:root { {{ slides_theme_css | safe }} }</style>
 <script src="{{ asset('vendor/reveal/reveal.js') }}"></script>
 <script src="{{ asset('js/slides.js') }}"></script>
+<script src="{{ asset('js/slide-overview-nav.js') }}"></script>
 <script src="{{ asset('js/slide-notes-print.js') }}"></script>
 <script src="{{ asset('js/deck-access-menu.js') }}"></script>
 {# Highlight-Plugin (Code-Highlighting + data-line-numbers; nutzt das
@@ -316,6 +317,14 @@
                 <li><code>class: &lt;kennung&gt;</code></li>
                 <li><code>notes: &lt;Sprechernotiz&gt;</code></li>
                 <li><code>background: ![Titel](/media/…)</code> → vollflächiger Folien-Hintergrund (Bild oder <code>.html</code>-Applet; Applets bleiben klickbar) — <code>.html</code> wird beim PDF-Export nicht mitgedruckt</li>
+              </ul>
+            </section>
+
+            <section>
+              <h5 class="text-xs font-semibold text-gray-800 mb-1">Überschriften &amp; Übertitel</h5>
+              <ul class="list-disc pl-4 space-y-1">
+                <li><code>#</code>/<code>##</code>/<code>###</code> … → Folien mit Unter-Überschrift zeigen oben klein die vorigen Überschriften („H1 &gt; H2“) als Übertitel</li>
+                <li>{% raw %}<code># Langer Titel {short: Kurztitel}</code>{% endraw %} → auf den Folgefolien steht im Übertitel der Kurztitel; der Zusatz selbst wird nicht angezeigt (am Zeilenende, vor einem evtl. {% raw %}<code>{#sec:label}</code>{% endraw %})</li>
               </ul>
             </section>
 
@@ -619,6 +628,8 @@
   // Debug-Hook (Web-Konsole): aktuelle Preview-Instanz für Fehleranalyse
   // (getIndices(), getSlides(), getCurrentSlide()) — s. AGENTS.md Debugging.
   window.__aicampusPreviewReveal = null;
+  // Overview der Vorschau: Mausrad/Touch-Drag navigieren durch das Deck (nur innerhalb der Vorschau)
+  aicampusOverviewNav({ get: () => window.__aicampusPreviewReveal, scoped: true });
   // Overview-Button in der Preview: liest die aktuelle Instanz zur Klickzeit
   // → überlebt die Re-Render-Remounts. blur(): ein fokussierter Button würde
   // sonst Space (Fragment/Weiter) doppel auslösen — Reveal's Keydown-Filter

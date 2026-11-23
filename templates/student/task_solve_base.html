@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/icons.html" import chevron %}
 
 {% set code_editor = true %}
 
@@ -18,7 +19,7 @@
         <a href="/courses/{{ course.id }}/tasks/{{ prev_task.id }}{% if is_student_view %}?as_student=1{% endif %}"
            class="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-300
                   text-gray-700 hover:bg-gray-50 hover:border-gray-400 transition-colors mr-2" style="height:stretch">
-          <span class="text-lg">←</span>
+          {{ chevron('left') }}
           <div class="flex flex-col items-start">
             <span class="text-xs text-gray-500">Vorherige Aufgabe</span>
             <span class="text-sm font-medium">{{ prev_task.title }}</span>
@@ -36,7 +37,7 @@
             <span class="text-xs text-gray-500">Nächste Aufgabe</span>
             <span class="text-sm font-medium">{{ next_task.title }}</span>
           </div>
-          <span class="text-lg">→</span>
+          {{ chevron('right') }}
         </a>
       {% else %}
         <div></div>
@@ -80,6 +81,9 @@
         ⏰ Deadline{% if dl_expired %} abgelaufen{% else %}: <span data-ts="{{ deadline_iso(task.deadline) }}"></span>{% endif %}
       </span>
       {% endif %}
+      <a href="/courses/{{ course.id }}/tasks/{{ task.id }}/print" target="_blank" rel="noopener"
+         class="badge px-2 py-0.5 rounded bg-gray-100 text-gray-600 hover:bg-gray-200 transition"
+         title="Aufgabe als PDF herunterladen (Aufgabenstellung, letzte Lösung, Feedback, ggf. Musterlösung)">⬇️ PDF</a>
     </div>
   </div>
 
@@ -94,6 +98,20 @@
         <div id="task-description-rendered"></div>
         <template id="task-description-raw">{{ (task.description or '') | tojson }}</template>
       </div>
+
+      <!-- Musterlösung (nur wenn vom Tutor freigegeben; standardmäßig eingeklappt) -->
+      {% if student_solution %}
+      <div class="card">
+        <details id="model-solution-details">
+          <summary class="flex items-center gap-3 cursor-pointer select-none list-none text-sm font-semibold text-purple-700 hover:text-purple-900 [&::-webkit-details-marker]:hidden">
+            <span>🔑 Musterlösung</span>
+            <svg class="ms-chevron ml-auto h-5 w-5 text-gray-400 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </summary>
+          <div id="model-solution" class="markdown-preview-area mt-3"></div>
+          <template id="model-solution-raw">{{ student_solution | tojson }}</template>
+        </details>
+      </div>
+      {% endif %}
 
       <!-- Socratic Hint Section -->
       {% if task.hints_enabled %}
@@ -217,13 +235,30 @@
         </div>
 
       {# Solution-Area je Aufgabentyp (task_solve_text.html etc.) –
-         nach abgelaufener Deadline wird sie komplett ausgeblendet #}
-      {% if deadline_expired(task.deadline) %}
+         nach abgelaufener Deadline oder verbrauchten Versuchen wird sie
+         komplett ausgeblendet #}
+      {% if deadline_expired(task.deadline) and attempts_exhausted %}
+      <div class="card border-red-200 bg-red-50 p-8 rounded-2xl text-center">
+        <div class="text-3xl mb-2">⏰</div>
+        <h2 class="font-semibold text-red-700">Deadline abgelaufen und alle Versuche verbraucht</h2>
+        <p class="text-sm text-red-600 mt-1">
+          Die Abgabefrist ist vorbei und du hast alle {{ task.max_attempts }} Versuche verwendet — es können keine weiteren Antworten eingereicht werden.
+        </p>
+      </div>
+      {% elif deadline_expired(task.deadline) %}
       <div class="card border-red-200 bg-red-50 p-8 rounded-2xl text-center">
         <div class="text-3xl mb-2">⏰</div>
         <h2 class="font-semibold text-red-700">Deadline abgelaufen</h2>
         <p class="text-sm text-red-600 mt-1">
           Die Abgabefrist ist vorbei — es können keine weiteren Antworten eingereicht werden.
+        </p>
+      </div>
+      {% elif attempts_exhausted %}
+      <div class="card border-red-200 bg-red-50 p-8 rounded-2xl text-center">
+        <div class="text-3xl mb-2">🔒</div>
+        <h2 class="font-semibold text-red-700">Alle Versuche verbraucht</h2>
+        <p class="text-sm text-red-600 mt-1">
+          Du hast alle {{ task.max_attempts }} Versuche verwendet — es können keine weiteren Antworten eingereicht werden.
         </p>
       </div>
       {% else %}
@@ -432,6 +467,10 @@
     /* Sticky-Top unter Main-Nav + Kurs-Tab-Leiste */
     --tab-sticky-top: calc(var(--navbar-height, 60px) + var(--tab-height, 43px));
     }
+  .ms-chevron { transition: transform 0.2s ease; }
+  #model-solution-details[open] .ms-chevron { transform: rotate(180deg); }
+  #model-solution-details[open] > #model-solution { animation: ms-fade-in 0.2s ease; }
+  @keyframes ms-fade-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
   @media (min-width: 1024px) {
     #left-col {
       //scrollbar-width: thin;
@@ -668,6 +707,11 @@
       renderMarkdown(rawDesc, taskDescEl, { bibliography: true });
     }
 
+    // Freigegebene Musterlösung
+    const solEl = document.getElementById('model-solution');
+    const solRaw = document.getElementById('model-solution-raw');
+    if (solEl && solRaw) renderMarkdown(JSON.parse(solRaw.innerHTML), solEl, { bibliography: true });
+
     // ─── Render existing feedback as Markdown ───────────────────
     document.querySelectorAll('template.markdown-feedback[type="application/json"]').forEach(el => {
       try {
@@ -826,7 +870,7 @@
     {# Nur wenn die Solution-Area gerendert wird — sonst referenziert das
        JS auf nicht existierende Elemente (Deadline abgelaufen) und
        bricht mit "Cannot read properties of null" ab. #}
-    {% if not deadline_expired(task.deadline) %}
+    {% if not deadline_expired(task.deadline) and not attempts_exhausted %}
     {% block solve_scripts %}{% endblock %}
     {% endif %}
 

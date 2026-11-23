@@ -42,6 +42,7 @@ from config import VERSION_SNAPSHOT_DIR
 
 from database.models import (
     ContentVersion,
+    Course,
     CourseMaterial,
     CourseMedia,
     CourseReference,
@@ -89,6 +90,19 @@ def _require_course_tutor(user: User, session: Session, course_id: int) -> None:
         raise HTTPException(403, "Keine Berechtigung, dieses Element zu bearbeiten.")
 
 
+def _require_course_prof(user: User, session: Session, course_id: int) -> None:
+    """PROF-Check (Admin darf immer) — Kurs-Einstellungen."""
+    if user.role == GlobalUserRole.ADMIN:
+        return
+    m = session.exec(
+        select(UserCourse)
+        .where(UserCourse.user_id == user.id)
+        .where(UserCourse.course_id == course_id)
+    ).first()
+    if not m or m.role_in_course != CourseRole.PROF:
+        raise HTTPException(403, "Nur Professoren dürfen die Kurs-Einstellungen bearbeiten.")
+
+
 # ─── Entity-Adapter ───────────────────────────────────────────────
 @dataclass
 class _Adapter:
@@ -96,6 +110,17 @@ class _Adapter:
     load: Callable[[Session, int], Optional[object]]       # Element oder None
     course_id_of: Callable[[object], int]                   # Kurs des Elements
     apply: Callable[[Session, object, dict], None]          # Snapshot → Element
+    prof_only: bool = False                                 # nur PROF/Admin (statt Tutor)
+    baseline: str = ""                                       # Name der Ausgangs-Version vor der ersten Änderung (leer = keine)
+
+
+def _course_load(session: Session, entity_id: int):
+    return session.get(Course, entity_id)
+
+
+def _course_apply(session: Session, entity: Course, snapshot: dict) -> None:
+    from services.course_service import apply_course_settings
+    apply_course_settings(session, entity, snapshot)
 
 
 def _script_load(session: Session, entity_id: int):
@@ -314,6 +339,7 @@ def _task_apply(session: Session, entity: Task, snapshot: dict) -> None:
     entity.is_visible = bool(snapshot.get("is_visible", False))
     entity.hints_enabled = bool(snapshot.get("hints_enabled", True))
     entity.auto_grading_enabled = bool(snapshot.get("auto_grading_enabled", True))
+    entity.solution_release = snapshot.get("solution_release") or "never"
     # Multiple-Choice: mc_data validieren (gleiche Regeln wie
     # create/update_task). Bei Fragen überschreibt die Punkte-Summe der
     # Fragen die eingegebenen Max.-Punkte; bei anderen Typen wird
@@ -402,6 +428,14 @@ def _reference_apply(session: Session, entity: CourseReference, snapshot: dict) 
 
 
 ADAPTERS: dict[str, _Adapter] = {
+    "course": _Adapter(
+        type="course",
+        load=_course_load,
+        course_id_of=lambda e: e.id,
+        apply=_course_apply,
+        prof_only=True,
+        baseline="Ausgangszustand",
+    ),
     "script_section": _Adapter(
         type="script_section",
         load=_script_load,
@@ -467,7 +501,10 @@ def _load_entity_checked(session: Session, user: User, entity_type: str, entity_
     entity = adapter.load(session, entity_id)
     if entity is None:
         raise HTTPException(404, "Element nicht gefunden.")
-    _require_course_tutor(user, session, adapter.course_id_of(entity))
+    if adapter.prof_only:
+        _require_course_prof(user, session, adapter.course_id_of(entity))
+    else:
+        _require_course_tutor(user, session, adapter.course_id_of(entity))
     return adapter, entity
 
 
@@ -484,6 +521,13 @@ def _get_version_checked(session: Session, user: User, version_id: int):
 def _current_snapshot(entity_type: str, entity) -> dict:
     """Snapshot des aktuellen Element-Zustands (gleiche Felder wie die
     jeweiligen apply-Adapter)."""
+    if entity_type == "course":
+        return {
+            "name": entity.name,
+            "short_info": entity.short_info or "",
+            "description": entity.description or "",
+            "teaser_media_id": entity.teaser_media_id,
+        }
     if entity_type in ("script_section", "slide_deck"):
         return {
             "title": entity.title,
@@ -535,6 +579,7 @@ def _current_snapshot(entity_type: str, entity) -> dict:
             "is_visible": entity.is_visible,
             "hints_enabled": entity.hints_enabled,
             "auto_grading_enabled": entity.auto_grading_enabled,
+            "solution_release": entity.solution_release,
             "mc_data": entity.mc_data or "",
             # Workspace-Konfig mitsichern: _task_apply setzt engines/image
             # beim Restore bedingungslos aus dem Snapshot.
@@ -558,7 +603,8 @@ def _push_live_update(session: Session, entity_type: str, entity) -> None:
     """SSE-Live-Update: Version aus dem aktuellen Zustand angelegt/gespeichert
     → alle offenen Kurs-Seiten (MCP, Browser-Editor, LLM — gleicher Pfad)
     refetchen. Defensiv: push_content_updated ist selbst try/except umhüllt."""
-    course_id = getattr(entity, "course_id", None)
+    # Kurs-Einstellungen: der Kurs selbst ist das Element (kein course_id-Feld)
+    course_id = entity.id if entity_type == "course" else getattr(entity, "course_id", None)
     if course_id is None:
         return
     notifications.push_content_updated(session, int(course_id), entity_type, int(entity.id))
@@ -619,6 +665,21 @@ def snapshot_current(
     _capture_task_files(session, v)
     _push_live_update(session, entity_type, entity)
     return _version_to_dict(v)
+
+
+def ensure_baseline(session: Session, user: User, entity_type: str, entity_id: int) -> None:
+    """Elemente ohne „Erstellt“-Version (z. B. Kurse): vor der ersten Änderung
+    den Ausgangszustand sichern, damit er wiederherstellbar bleibt."""
+    name = _get_adapter(entity_type).baseline
+    if not name:
+        return
+    has_version = session.exec(
+        select(ContentVersion.id)
+        .where(ContentVersion.entity_type == entity_type)
+        .where(ContentVersion.entity_id == entity_id)
+    ).first()
+    if not has_version:
+        snapshot_current(session, user, entity_type, entity_id, name=name)
 
 
 def mark_created(session: Session, user: User, entity_type: str, entity_id: int,
@@ -710,6 +771,7 @@ def list_versions(session: Session, user: User, entity_type: str, entity_id: int
 def create_version(session: Session, user: User, entity_type: str, entity_id: int, snapshot: dict) -> dict:
     """Element mit Snapshot speichern + neue Version anlegen (Autosave-Start)."""
     adapter, entity = _load_entity_checked(session, user, entity_type, entity_id)
+    ensure_baseline(session, user, entity_type, entity_id)
     adapter.apply(session, entity, snapshot)
     v = ContentVersion(
         entity_type=entity_type,

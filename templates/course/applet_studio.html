@@ -272,7 +272,7 @@
              style="max-height: 600px">
           <div id="svg-img-wrap" class="hidden relative inline-block">
             <img id="applet-preview-svg-img" class="block max-w-full" style="max-height: 560px" alt="Medien-Vorschau">
-            <div class="absolute bottom-2 right-2 flex items-center gap-1.5">
+            <div id="svg-img-toolbar" class="absolute bottom-2 right-2 flex items-center gap-1.5">
               <button id="svg-replace-btn" type="button" title="Bild ersetzen"
                       class="w-9 h-9 flex items-center justify-center rounded-lg bg-white/60 backdrop-blur-sm text-lg opacity-50 hover:opacity-100 shadow-sm transition">
                 📁
@@ -339,12 +339,17 @@
   const svgImg = document.getElementById("applet-preview-svg-img");
   const svgEmpty = document.getElementById("svg-empty");
   const svgImgWrap = document.getElementById("svg-img-wrap");
+  const svgToolbar = document.getElementById("svg-img-toolbar");
   const svgFileInput = document.getElementById("svg-file-input");
   const svgUploadBtn = document.getElementById("svg-upload-btn");
   const svgReplaceBtn = document.getElementById("svg-replace-btn");
   const _initIsImage = {{ 'true' if media and media.media_type == "image" else 'false' }};
   let appletFormat = _initIsImage ? "image" : "html";  // aktuelles Format (html|svg|image)
   let imageToken = 0;  // Cache-Bust: steigt bei jeder neuen Bild-Datei (gleicher Pfad)
+  // SVG rendert nicht (defekte Grafik)? → sichtbar machen statt leere Box.
+  svgImg.onerror = () => {
+    if (appletFormat === "svg") showToast("SVG konnte nicht gerendert werden — bitte Code prüfen.", "error");
+  };
 
   // Preview-URL mit Cache-Bust (2. Generierung/Upload/Crop → gleiche URL, neues Bild).
   function bustUrl(url) { return url + (url.includes("?") ? "&" : "?") + "v=" + imageToken; }
@@ -431,6 +436,10 @@
     const has = !!imageDataUrl;
     svgImgWrap.classList.toggle("hidden", !has);
     svgEmpty.classList.toggle("hidden", has);
+    svgToolbar.classList.toggle("hidden", !has);  // Raster-Toolbar nur im Bild-Modus
+    svgImgWrap.classList.remove("w-full");        // Raster: natürliche Größe (kein SVG-Fullwidth)
+    svgImg.style.width = "";
+    svgImg.style.height = "";
     if (has) svgImg.src = bustUrl(imageDataUrl);
   }
 
@@ -739,13 +748,24 @@
       // kein Iframe, keine Konsole.
       previewFrame.classList.add("hidden");
       svgPreviewBox.classList.remove("hidden");
+      const has = !!code.trim();
+      svgImgWrap.classList.toggle("hidden", !has);
+      svgEmpty.classList.toggle("hidden", has);
+      svgToolbar.classList.add("hidden");  // Raster-Toolbar (Ersetzen/Zuschneiden) gilt nicht für SVG
       if (svgObjUrl) { URL.revokeObjectURL(svgObjUrl); svgObjUrl = null; }
-      if (code.trim()) {
+      if (has) {
         svgObjUrl = URL.createObjectURL(new Blob([code], { type: "image/svg+xml" }));
         svgImg.src = svgObjUrl;
       } else {
         svgImg.removeAttribute("src");
       }
+      // SVGs haben oft nur ein viewBox (kein width/height) → kein intrinsischer
+      // Anker: max-width:100% im shrink-to-fit-Wrapper bricht dann auf 0 Breite.
+      // Wrapper auf volle Box-Breite setzen und das Bild darauf skalieren lassen
+      // (Seitenverhältnis + max-height 560px bleiben gewahrt).
+      svgImgWrap.classList.add("w-full");
+      svgImg.style.width = "100%";
+      svgImg.style.height = "auto";
       return;
     }
     svgPreviewBox.classList.add("hidden");

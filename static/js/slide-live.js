@@ -102,6 +102,7 @@
   L.init = function (c) {
     cfg = c;
     L.tutor = !!c.tutor;
+    L.guest = !!c.guest;                 // Gast mit Einladungslink
     L.userKey = String(c.userId);
     connect();
   };
@@ -127,10 +128,14 @@
       try { m = JSON.parse(e.data); } catch { return; }
       handle(m);
     };
-    mine.onclose = () => {
+    mine.onclose = (e) => {
       if (ws === mine) ws = null;
       setStatus("offline");
       emit("close");
+      if (L.guest && (e.code === 4401 || e.code === 4403 || e.code === 4429)) {   // Link ungültig / Deck voll
+        emit("revoked", e.code);
+        return;
+      }
       setTimeout(connect, Math.min(15000, 1000 * 2 ** retry++));
     };
   }
@@ -165,6 +170,13 @@
       case "share":
         L.shared = !!m.shared;
         emit("share", L.shared);
+        break;
+      case "content":
+        emit("content", m);
+        break;
+      case "guests":
+        L.guests = m.n || 0;
+        emit("guests", L.guests);
         break;
     }
   }

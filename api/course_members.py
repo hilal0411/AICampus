@@ -306,25 +306,10 @@ async def update_course_name(
         raise HTTPException(404, "Kurs nicht gefunden.")
 
     body = await request.json()
-    if "name" in body:
-        course.name = body["name"]
-    if "description" in body:
-        course.description = body["description"]
-    if "short_info" in body:
-        course.short_info = str(body["short_info"] or "").strip()[:50]
-    if "teaser_media_id" in body:
-        tid = body["teaser_media_id"]
-        if tid is None:
-            course.teaser_media_id = None
-        else:
-            media = session.get(CourseMedia, int(tid))
-            if not media or media.deleted_at is not None or media.course_id != course_id:
-                raise HTTPException(400, "Teaser-Medium gehört nicht zu diesem Kurs.")
-            course.teaser_media_id = media.id
-
-    session.add(course)
-    session.commit()
-    session.refresh(course)
+    user = auth_result[0]
+    course_service.update_course_settings(
+        session, user, course, {k: body[k] for k in course_service.COURSE_SETTING_FIELDS if k in body}
+    )
 
     return {
         "message": f"Kurs '{course.name}' aktualisiert.",
@@ -344,7 +329,7 @@ async def update_course_name(
 
 class CourseDuplicateRequest(BaseModel):
     name: str
-    description: str
+    description: str | None = None  # None = Beschreibung des Originals übernehmen
     short_info: str = ""
 
 
@@ -366,7 +351,8 @@ async def duplicate_course(
         raise HTTPException(404, "Kurs nicht gefunden.")
 
     result = course_service.duplicate_course_content(
-        session, user, course, data.name, data.description, data.short_info
+        session, user, course, data.name,
+        course.description if data.description is None else data.description, data.short_info
     )
     new_course = result["course"]
     return {

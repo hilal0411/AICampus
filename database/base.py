@@ -190,6 +190,7 @@ def migrate_schema():
             "mc_data": "TEXT",  # Multiple-Choice: Fragen/Optionen/Feedback als JSON
             "text_template": "TEXT",  # Text-Aufgabe: Antwort-Gerüst (Lückentext/Tabelle) als Markdown
             "auto_grading_enabled": "BOOLEAN DEFAULT 1",  # Automatische LLM-Korrektur (Default: AN)
+            "solution_release": "VARCHAR(10) DEFAULT 'never'",  # Musterlösung für Studenten: never | closed | always
             # Upload-Aufgaben: Original-Dateinamen (Datei unter data/upload_tasks/{task_id}/)
             "upload_template": "VARCHAR",  # Template-Datei (Download für Studenten)
             "upload_solution_file": "VARCHAR",  # Musterlösungs-Datei (versteckt, LLM-Grading)

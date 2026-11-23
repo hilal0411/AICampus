@@ -1,4 +1,5 @@
 {% extends "course/base.html" %}
+{% from "partials/icons.html" import chevron %}
 
 {# ─────────────────────────────────────────────────────────────────────
    Kurs-Forum: Chat in Kanälen für alle Kurs-Mitglieder (Student/Tutor/PROF).
@@ -137,7 +138,7 @@
       <a href="/courses/{{ course.id }}/forum"
          class="md:hidden -ml-1 px-2 py-1.5 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-800 transition shrink-0"
          title="Zurück zur Kanal-Liste">
-        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+        {{ chevron('left') }}
       </a>
       {% endif %}
       <h2 id="channel-title" class="text-base font-bold text-gray-800 truncate shrink-0"># {{ active_channel.name }}</h2>

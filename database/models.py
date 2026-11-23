@@ -226,6 +226,7 @@ class TaskBase(SQLModel):
     display_order: int = Field(default=0)              # Anzeigereihenfolge im Kurs
     hints_enabled: bool = Field(default=True)          # Socratic-Hints fuer Studenten
     auto_grading_enabled: bool = Field(default=True)   # Automatische LLM-Korrektur bei Einreichung (Default: AN; MC wird immer deterministisch bewertet)
+    solution_release: str = Field(default="never", max_length=10)  # Musterlösung für Studenten: never | closed (wenn nicht mehr bearbeitbar) | always
     # Workspace-Aufgaben (task_type=workspace):
     # Skript-basiertes Modell: Run/Tests/Init laufen über Task-Dateien
     # (run.sh, test.sh, .test_private.sh, .init.sh, .init_hidden.sh, .test_solution.sh);
@@ -330,6 +331,7 @@ class TaskCreate(SQLModel):
     display_order: int = Field(default=0)
     hints_enabled: bool = Field(default=True)
     auto_grading_enabled: bool = Field(default=True)
+    solution_release: str = Field(default="never", max_length=10)
     # Workspace-Aufgaben (s. TaskBase)
     workspace_timeout: int = Field(default=900)
     workspace_cpu: float = Field(default=2.0)
@@ -1797,6 +1799,23 @@ class SlideAnnotationShare(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=datetime.now)
     updated_by: Optional[int] = Field(default=None)
 
+
+class SlideInvite(SQLModel, table=True):
+    """Einladungslink eines Decks für Externe ohne Account (Taste I in der Präsentation).
+
+    level: off (Link ungültig) | slides (nur Folien) | notes (Folien + Stift-/Whiteboard-/Laser-Notizen)."""
+
+    __tablename__ = "slide_invites"
+
+    deck_id: int = Field(primary_key=True)
+    token: str = Field(max_length=64, unique=True, index=True)
+    level: str = Field(default="notes", max_length=10)
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=datetime.now)
+    updated_by: Optional[int] = Field(default=None)
+
+
+# ════════════════════════════════════════════════════════════════
 # ════════════════════════════════════════════════════════════════
 # BLIND-GRADING-STUDIE (Projektgruppe: Varianz Tutor:innen vs. LLMs)
 # ═══════════════════════════════════════════════════════════════════

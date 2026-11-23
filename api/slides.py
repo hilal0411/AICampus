@@ -40,8 +40,8 @@ from database.models import (
     User,
     UserCourse,
 )
-from services import media_service
-from services.auth_service import get_current_user, require_course_access
+from services import media_service, slide_invite_service
+from services.auth_service import get_current_user, get_optional_user, require_course_access
 from services.llm_service import LLMService
 from services.references_service import build_references_text
 from services.settings_resolver import get_effective_llm_config
@@ -319,9 +319,10 @@ async def ai_generate_slide_deck(
 @router.get("/courses/{course_id}/slides-refmap")
 async def slides_refmap(
     course_id: int,
+    request: Request,
     response: Response,
     session: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_user),
 ):
     """Live-berechnete Referenz-Map der Slide-Decks (ohne DB-Speicherung).
 
@@ -361,14 +362,16 @@ async def slides_refmap(
                     Skript-Refmap `figures`); ohne die Liste müsste er nach
                     dem Maximum aller Decks weiterzählen (falsche Nummern).
     """
-    _check_member(user, session, course_id)
+    guest = slide_invite_service.guest_for(request, session, user, course_id)   # Gast: wie Studierende
+    if not guest:
+        _check_member(user, session, course_id)
     # Live-berechneter abgeleiteter Wert → niemals cachen (Browser/Proxy)
     response.headers["Cache-Control"] = "no-store"
-    membership = _get_membership(session, user, course_id)
-    is_tutor = user.role == GlobalUserRole.ADMIN or (
+    membership = None if guest else _get_membership(session, user, course_id)
+    is_tutor = not guest and (user.role == GlobalUserRole.ADMIN or (
         membership is not None
         and membership.role_in_course in (CourseRole.PROF, CourseRole.TUTOR)
-    )
+    ))
 
     # 1) Skript-Labels JE TYP (gleiche Sichtbarkeits-Regeln wie script-refmap):
     #    Nur ein Skript-Label desselben Typs trägt seine Nummer im Skript und

@@ -1,0 +1,322 @@
+{% extends "course/base.html" %}
+{% from "course/_teaser.html" import course_teaser %}
+
+{# Kurs-Tab "Info": Teaser (zentriert, in der Höhe begrenzt) über der Beschreibung, beides in einer Box (mobil full-bleed). #}
+
+{% block extra_head %}
+<style>
+  /* Mobil: Box heftet an den Fensterrändern, kein Abstand zur Tab-Leiste (wie Skript) */
+  .cs-snip p { margin: 0; }
+  @media (max-width: 639px) {
+    #course-tab-bar { margin-bottom: 0; }
+  }
+</style>
+{% endblock %}
+
+{% block course_content %}
+{# Kurs-Suche (api/course_search.py): Treffer erscheinen direkt unter dem Suchfeld #}
+<div class="max-w-3xl mx-auto mt-3 sm:mt-0 mb-4">
+  <div class="relative">
+    <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    <input type="search" id="course-search" autocomplete="off"
+           placeholder="Finde: Skript, Formeln, Folien, Aufgaben, Mitglieder …"
+           title="Mehrere Begriffe (leerzeichen-getrennt) werden mit UND verknüpft."
+           class="w-full border border-gray-300 rounded-lg pl-9 pr-3 py-2 text-sm shadow-sm outline-none focus:outline-none focus:ring-0 focus:border-gray-400">
+  </div>
+  <div id="course-search-results" class="hidden mt-3 space-y-4"></div>
+</div>
+
+<div id="course-info" data-sig="{{ [teaser, course.description] | tojson | forceescape }}">
+{% if teaser or course.description %}
+<div class="max-w-3xl bg-white border border-gray-200 shadow-sm p-5 -mx-4 border-x-0 border-t-0 rounded-none sm:mx-auto sm:border-t sm:border-x sm:rounded-xl">
+  {{ course_teaser(teaser, "mx-auto w-fit max-w-full overflow-hidden rounded-lg" ~ (" mb-5" if course.description else ""), "natural") }}
+  {% if course.description %}
+  <div id="course-description" class="markdown-preview"></div>
+  {% endif %}
+</div>
+{% elif is_prof or is_admin %}
+<div class="max-w-3xl bg-white border border-gray-200 shadow-sm p-5 -mx-4 border-x-0 border-t-0 rounded-none sm:mx-auto sm:border-t sm:border-x sm:rounded-xl text-center text-sm text-gray-500">
+  Für diesen Kurs gibt es noch keine Beschreibung und keinen Teaser.
+  <a href="/courses/{{ course.id }}/settings" class="text-blue-600 hover:underline">In den Kurs-Einstellungen ergänzen →</a>
+</div>
+{% endif %}
+{% if course.description %}
+<script type="application/json" id="course-description-src">{{ course.description | tojson }}</script>
+<script>getCourseRefMap(); getCourseSlidesRefMap();  // Ref-Maps schon vor dem Seitenende anfordern (Beschreibung wartet darauf)</script>
+{% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ asset('js/content-live.js') }}"></script>
+<script>
+  // Beschreibung (Markdown) rendern + Quiet-Live-Update: ändert sich der Kurs
+  // (Kurs-Einstellungen/MCP), wird die Seite im Hintergrund nachgeladen und
+  // nur Info-Karte + Kopfzeile ausgetauscht.
+  (() => {
+    const renderDescription = () => {
+      const el = document.getElementById('course-description');
+      const src = document.getElementById('course-description-src');
+      if (el && src) renderMarkdown(JSON.parse(src.textContent), el, { bibliography: true });
+    };
+    renderDescription();
+    aicampusWatchContent(courseId, async (data) => {
+      if (data.entity_type !== 'course') return;
+      try {
+        const res = await fetch(location.pathname, { credentials: 'same-origin' });
+        if (!res.ok) return;
+        const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+        for (const id of ['course-name', 'course-subtitle']) {
+          const n = doc.getElementById(id), o = document.getElementById(id);
+          if (n && o) o.textContent = n.textContent;
+        }
+        const n = doc.getElementById('course-info'), o = document.getElementById('course-info');
+        if (n && o && n.dataset.sig !== o.dataset.sig) {  // unverändert → kein Flackern (Teaser)
+          o.replaceWith(n);
+          renderDescription();
+        }
+      } catch (e) { /* Quiet-Update: Fehler ignorieren */ }
+    });
+  })();
+</script>
+<script>
+(() => {
+  const input = document.getElementById('course-search');
+  const box = document.getElementById('course-search-results');
+  const SHOW = 3;  // Treffer je Gruppe, Rest per "Alle anzeigen"
+  const CARD = 'block bg-white border border-gray-200 shadow-sm -mx-4 border-x-0 border-t-0 rounded-none sm:mx-0 sm:border-t sm:border-x sm:rounded-xl px-4 sm:px-5 py-3';
+  const LINK_CARD = CARD + ' hover:bg-gray-50 transition';
+  const BADGE = 'inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-gray-100 text-gray-400 shrink-0';
+  let terms = [];
+  let timer = null;
+  let ctrl = null;
+
+  // Text escapen + Suchbegriffe markieren; $…$ als KaTeX (ohne Markierung)
+  function hl(text) {
+    const esc = (t) => {
+      let h = escapeHtml(t);
+      terms.forEach((w) => {
+        const re = new RegExp(escapeHtml(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+        h = h.replace(re, (m) => '\u0000' + m + '\u0001');
+      });
+      return h.replace(/\u0000/g, '<mark class="bg-yellow-200 rounded px-0.5">').replace(/\u0001/g, '</mark>');
+    };
+    let out = '', last = 0, m;
+    const re = /\$([^$\n]+?)\$/g;
+    while ((m = re.exec(text || '')) !== null) {
+      out += esc(text.slice(last, m.index)) + renderLatexInline(m[1].trim());
+      last = m.index + m[0].length;
+    }
+    return out + esc((text || '').slice(last));
+  }
+
+  // Kontext-Ausschnitte: Platzhalter, die renderSnips() per renderMarkdown
+  // füllt (Querverweise/Zitate/Math wie im Skript), danach Begriffe markieren.
+  let snips = [];
+  const snip = (s) => s
+    ? `<div class="cs-snip text-sm text-gray-600 mt-1 line-clamp-3" data-snip="${snips.push(s) - 1}">${escapeHtml(s)}</div>`
+    : '';
+
+  function markTerms(root) {
+    if (!terms.length) return;
+    const re = new RegExp(terms.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => n.parentElement.closest('.katex') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach((node) => {
+      const t = node.nodeValue;
+      re.lastIndex = 0;
+      if (!re.test(t)) return;
+      const frag = document.createDocumentFragment();
+      let last = 0;
+      t.replace(re, (m, i) => {
+        frag.append(t.slice(last, i));
+        const mark = document.createElement('mark');
+        mark.className = 'bg-yellow-200 rounded px-0.5';
+        mark.textContent = m;
+        frag.append(mark);
+        last = i + m.length;
+      });
+      frag.append(t.slice(last));
+      node.replaceWith(frag);
+    });
+  }
+
+  // Nur sichtbare Ausschnitte rendern (Rest beim Aufklappen)
+  function renderSnips(root) {
+    root.querySelectorAll('[data-snip]').forEach(async (el) => {
+      if (el.closest('.hidden')) return;
+      const src = snips[el.dataset.snip];
+      el.removeAttribute('data-snip');
+      await renderMarkdown(src, el);
+      markTerms(el);
+    });
+  }
+
+  const RENDER = {
+    script: (h) => `
+      <a href="${h.url}" class="${LINK_CARD}">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="${BADGE}">Kap. ${h.chapter_num}</span>
+          <span class="text-xs text-gray-400 truncate">${hl(h.chapter_title)}</span>
+        </div>
+        <div class="font-semibold text-blue-600 mt-1">${hl(h.heading || h.chapter_title)}</div>
+        ${snip(h.snippet)}
+      </a>`,
+    equations: (h) => {
+      let math;
+      try { math = katex.renderToString(h.latex, { displayMode: true, throwOnError: false }); }
+      catch (e) { math = escapeHtml(h.latex); }
+      return `
+      <a href="${h.url}" class="${LINK_CARD}">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="${BADGE}">Kap. ${h.chapter_num}</span>
+          <span class="text-xs text-gray-400 truncate">${hl(h.chapter_title)} · eq:${hl(h.label)}</span>
+        </div>
+        ${snip(h.context)}
+        <div class="overflow-x-auto text-gray-800">${math}</div>
+      </a>`;
+    },
+    slides: (h) => `
+      <a href="${h.url}" class="${LINK_CARD}">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="${BADGE}">Folie ${h.slide_no}</span>
+          <span class="text-xs text-gray-400 truncate">${hl(h.deck_title)}</span>
+        </div>
+        <div class="font-semibold text-blue-600 mt-1">${hl(h.title || h.deck_title)}</div>
+        ${snip(h.snippet)}
+      </a>`,
+    tasks: (t) => {
+      // Wie die Kacheln der Aufgabenliste (tasks_student.html)
+      const TYPES = {
+        workspace: ['bg-indigo-100 text-indigo-700', '💻 Workspace'],
+        mc: ['bg-emerald-100 text-emerald-700', '🎯 Multiple Choice'],
+        upload: ['bg-amber-100 text-amber-700', '📤 Upload'],
+        extern: ['bg-rose-100 text-rose-700', '🔗 Extern'],
+      };
+      const [tc, tl] = TYPES[t.task_type] || ['bg-gray-100 text-gray-600', '📄 Text'];
+      const typeBadge = `<span class="whitespace-nowrap px-2 py-0.5 rounded text-xs font-medium ${tc}">${tl}</span>`;
+      let deadline = '';
+      if (t.deadline) {
+        const d = new Date(t.deadline);
+        const dl = d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        deadline = ` · ⏰ <span${d.getTime() < Date.now() ? ' class="line-through text-gray-400"' : ''}>Deadline ${dl}</span>`;
+      }
+      let meta = '', points = '';
+      if (t.attempts_used !== undefined) {
+        const pct = t.max_points > 0 ? t.my_points / t.max_points : 0;
+        let color = 'text-gray-400', disp = t.my_points + '/' + t.max_points;
+        if (t.attempts_used > 0 && !t.has_feedback) disp = '?/' + t.max_points;
+        else if (t.has_feedback && t.max_points > 0) {
+          color = pct >= 0.8 ? 'text-green-600' : pct >= 0.5 ? 'text-yellow-600' : t.my_points > 0 ? 'text-orange-600' : 'text-red-600';
+        }
+        let medal = '';
+        if (pct >= 1.0) medal = '<span class="badge-tier badge-platinum">💎</span>';
+        else if (pct >= 0.9) medal = '<span class="badge-tier badge-gold">🥇</span>';
+        else if (pct >= 0.8) medal = '<span class="badge-tier badge-silver">🥈</span>';
+        else if (pct >= 0.7) medal = '<span class="badge-tier badge-bronze">🥉</span>';
+        meta = `${t.attempts_used}${t.max_attempts != null ? '/' + t.max_attempts : ''} Versuche${deadline}&nbsp;${typeBadge}${medal ? '&nbsp;&nbsp;&nbsp;&nbsp;' + medal : ''}`;
+        points = `<div class="text-right shrink-0"><div class="text-lg font-bold ${color}">${disp}</div><div class="text-xs text-gray-400">Punkte</div></div>`;
+      } else {
+        meta = `${t.max_points} Punkte${deadline}&nbsp;${typeBadge}${t.is_visible ? '' : '&nbsp;<span class="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500">🙈 versteckt</span>'}`;
+      }
+      return `
+      <div class="${CARD} flex items-center justify-between gap-4">
+        <div class="flex-1 min-w-0">
+          <a href="/courses/${courseId}/tasks/${t.id}" class="text-lg font-semibold text-blue-600 hover:underline">${hl(t.title)}</a>
+          <div class="text-sm text-gray-500 mt-1">${meta}</div>
+          ${snip(t.snippet)}
+        </div>
+        ${points}
+      </div>`;
+    },
+    members: (m) => {
+      const ROLES = { PROF: 'Prof', TUTOR: 'Tutor', STUDENT: 'Student' };
+      const avatar = m.avatar
+        ? `<img src="${escapeHtml(m.avatar)}" alt="" class="w-9 h-9 rounded-full object-cover shrink-0">`
+        : '<span class="w-9 h-9 rounded-full bg-gray-200 flex items-center justify-center shrink-0">👤</span>';
+      const dm = m.is_self ? '' : `
+        <button type="button" onclick="dmStartChat(${m.user_id})"
+                class="shrink-0 inline-flex items-center gap-1.5 text-sm bg-blue-600 text-white rounded-lg px-3 py-1.5 hover:bg-blue-700 transition font-semibold"
+                title="Nachricht an ${escapeHtml(m.name)} senden">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+          Nachricht
+        </button>`;
+      return `
+      <div class="${CARD} flex items-center gap-3">
+        ${avatar}
+        <div class="flex-1 min-w-0">
+          <a href="/u/${encodeURIComponent(m.username)}" target="_blank" class="font-semibold text-gray-800 hover:underline">${hl(m.name)}</a>
+          <div class="text-xs text-gray-400">${ROLES[m.role] || escapeHtml(m.role)}</div>
+        </div>
+        ${dm}
+      </div>`;
+    },
+  };
+  const GROUPS = [
+    ['script', '📖 Skript'], ['equations', '∑ Formeln'], ['slides', '📽️ Folien'],
+    ['tasks', '📝 Aufgaben'], ['members', '👥 Mitglieder'],
+  ];
+
+  function render(data) {
+    snips = [];
+    let html = '';
+    GROUPS.forEach(([key, label]) => {
+      const items = data[key] || [];
+      if (!items.length) return;
+      const more = items.length > SHOW
+        ? `<button type="button" data-more class="text-sm text-blue-600 hover:underline">Alle ${items.length} anzeigen</button>` : '';
+      html += `
+        <section>
+          <div class="flex items-center justify-between mb-1.5">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-500">${label} <span class="text-gray-400">(${items.length}${items.length >= 30 ? '+' : ''})</span></h3>
+            ${more}
+          </div>
+          <div class="sm:space-y-2">
+            ${items.map((it, i) => `<div${i >= SHOW ? ' class="hidden" data-extra' : ''}>${RENDER[key](it)}</div>`).join('')}
+          </div>
+        </section>`;
+    });
+    box.innerHTML = html || '<p class="text-sm text-gray-400 text-center py-4">Keine Treffer.</p>';
+    box.classList.remove('hidden');
+    renderSnips(box);  // erst nach dem Einblenden (überspringt Verstecktes)
+  }
+
+  box.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-more]');
+    if (!btn) return;
+    const section = btn.closest('section');
+    section.querySelectorAll('[data-extra]').forEach((el) => el.classList.remove('hidden'));
+    renderSnips(section);
+    btn.remove();
+  });
+
+  async function search() {
+    const q = input.value.trim();
+    if (ctrl) ctrl.abort();
+    if (q.length < 2) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    ctrl = new AbortController();
+    try {
+      const res = await fetch(`/api/courses/${courseId}/search?q=${encodeURIComponent(q)}`,
+        { credentials: 'same-origin', signal: ctrl.signal });
+      if (!res.ok) return;
+      terms = q.split(/\s+/).filter(Boolean);
+      render(await res.json());
+    } catch (e) {
+      if (e.name !== 'AbortError') console.warn('[course-search]', e);
+    }
+  }
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(search, 250);
+  });
+})();
+</script>
+{% endblock %}

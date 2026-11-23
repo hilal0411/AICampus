@@ -6,6 +6,8 @@ Live-Notizen für Slide-Decks (Stift, Whiteboard, Laser).
 - GET /api/courses/{c}/slides/{d}/annotations/slide  eine Folie (Tutor; Student nur wenn freigegeben)
 - GET /api/courses/{c}/slides/{d}/annotations/state  {shared}
 - PUT /api/courses/{c}/slides/{d}/access             Zugriffsstufe hidden|visible|notes (Tutor)
+- GET/PUT /api/courses/{c}/slides/{d}/invite         Einladungslink (Taste I): url + level off|slides|notes (Tutor)
+- POST /api/courses/{c}/slides/{d}/invite/regenerate neuer Link, alter ungültig (Tutor)
 
 Persistenz/Abgleich: services/slide_index_service.py, Raum: services/slide_live.py.
 Siehe docs/LLM-plans/slide-annotations-live-share.md.
@@ -16,8 +18,9 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from sqlmodel import Session, select
 
 from database.base import engine, get_session
@@ -25,13 +28,15 @@ from database.models import (
     CourseMaterial, CourseRole, GlobalUserRole, MaterialType, User, UserCourse,
 )
 from services import slide_index_service as svc
+from services import slide_invite_service as invites
 from services import slide_live as live
-from services.auth_service import decode_access_token, get_current_user
+from services.auth_service import decode_access_token, get_current_user, get_optional_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Slide-Notizen"])
 
 MAX_MSG = 300_000
+MAX_GUESTS = 300     # Gast-Verbindungen pro Deck
 
 
 def _access(session: Session, user: User, course_id: int, deck_id: int) -> tuple[CourseMaterial, bool]:
@@ -53,21 +58,29 @@ def _access(session: Session, user: User, course_id: int, deck_id: int) -> tuple
 
 # ─── REST ───────────────────────────────────────────────────────────
 
+def _notes_access(request: Request, session: Session, user: Optional[User], course_id: int, deck_id: int):
+    """(is_tutor, shared): Mitglieder wie bisher; Gäste nur mit Link-Level „notes“."""
+    guest = invites.guest_for(request, session, user, course_id, deck_id)
+    if guest:
+        return False, guest.level == "notes"
+    _deck, is_tutor = _access(session, user, course_id, deck_id)
+    return is_tutor, svc.is_shared(session, deck_id)
+
+
 @router.get("/api/courses/{course_id}/slides/{deck_id}/annotations")
-def get_annotations(course_id: int, deck_id: int, session: Session = Depends(get_session),
-                    user: User = Depends(get_current_user)):
-    deck, is_tutor = _access(session, user, course_id, deck_id)
-    shared = svc.is_shared(session, deck_id)
+def get_annotations(course_id: int, deck_id: int, request: Request, session: Session = Depends(get_session),
+                    user: Optional[User] = Depends(get_optional_user)):
+    is_tutor, shared = _notes_access(request, session, user, course_id, deck_id)
     if not is_tutor and not shared:     # Studierende (PDF-Export): nur freigegebene Notizen
         raise HTTPException(403, "Notizen sind nicht freigegeben.")
-    return {"shared": shared, "rows": svc.load_all(session, deck)}
+    return {"shared": shared, "rows": svc.load_all(session, session.get(CourseMaterial, deck_id))}
 
 
 @router.get("/api/courses/{course_id}/slides/{deck_id}/annotations/slide")
-def get_annotations_slide(course_id: int, deck_id: int, uid: str, session: Session = Depends(get_session),
-                          user: User = Depends(get_current_user)):
-    _deck, is_tutor = _access(session, user, course_id, deck_id)
-    if not is_tutor and not svc.is_shared(session, deck_id):
+def get_annotations_slide(course_id: int, deck_id: int, uid: str, request: Request, session: Session = Depends(get_session),
+                          user: Optional[User] = Depends(get_optional_user)):
+    is_tutor, shared = _notes_access(request, session, user, course_id, deck_id)
+    if not is_tutor and not shared:
         raise HTTPException(403, "Notizen sind nicht freigegeben.")
     if not svc.UID_RE.match(uid):
         raise HTTPException(400, "Ungültige Folien-ID.")
@@ -75,10 +88,9 @@ def get_annotations_slide(course_id: int, deck_id: int, uid: str, session: Sessi
 
 
 @router.get("/api/courses/{course_id}/slides/{deck_id}/annotations/state")
-def get_annotation_state(course_id: int, deck_id: int, session: Session = Depends(get_session),
-                         user: User = Depends(get_current_user)):
-    _access(session, user, course_id, deck_id)
-    return {"shared": svc.is_shared(session, deck_id)}
+def get_annotation_state(course_id: int, deck_id: int, request: Request, session: Session = Depends(get_session),
+                         user: Optional[User] = Depends(get_optional_user)):
+    return {"shared": _notes_access(request, session, user, course_id, deck_id)[1]}
 
 
 @router.put("/api/courses/{course_id}/slides/{deck_id}/access")
@@ -106,7 +118,55 @@ def _apply_share(deck_id: int, shared: bool) -> None:
     if room is None:
         return
     room.shared = shared
-    live.broadcast(room, {"type": "share", "shared": shared}, force=True)
+    for c in list(room.conns):
+        if not c.guest:     # Gäste folgen dem Link-Level (apply_invite)
+            live.enqueue(c, {"type": "share", "shared": shared})
+
+
+# ─── Einladungslink (Taste I) ───────────────────────────────────────
+
+def _invite_out(request: Request, inv) -> dict:
+    scheme = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    scheme = scheme if scheme in ("http", "https") else request.url.scheme
+    room = live.room_if_exists(inv.deck_id)
+    return {"url": f"{scheme}://{request.url.netloc}/i/{inv.token}", "level": inv.level,
+            "guests": live.guest_count(room) if room else 0}
+
+
+def _tutor_deck(session: Session, user: User, course_id: int, deck_id: int) -> None:
+    _deck, is_tutor = _access(session, user, course_id, deck_id)
+    if not is_tutor:
+        raise HTTPException(403, "Nur für Tutoren.")
+
+
+@router.get("/api/courses/{course_id}/slides/{deck_id}/invite")
+def get_invite(course_id: int, deck_id: int, request: Request, session: Session = Depends(get_session),
+               user: User = Depends(get_current_user)):
+    _tutor_deck(session, user, course_id, deck_id)
+    return _invite_out(request, invites.get_or_create(session, deck_id, user.id))
+
+
+@router.put("/api/courses/{course_id}/slides/{deck_id}/invite")
+async def put_invite(course_id: int, deck_id: int, body: dict, request: Request, session: Session = Depends(get_session),
+                     user: User = Depends(get_current_user)):
+    _tutor_deck(session, user, course_id, deck_id)
+    level = body.get("level")
+    if level not in invites.LEVELS:
+        raise HTTPException(400, "Ungültige Stufe.")
+    inv = invites.set_level(session, deck_id, level, user.id)
+    if room := live.room_if_exists(deck_id):
+        live.apply_invite(room, level)
+    return _invite_out(request, inv)
+
+
+@router.post("/api/courses/{course_id}/slides/{deck_id}/invite/regenerate")
+async def regenerate_invite(course_id: int, deck_id: int, request: Request, session: Session = Depends(get_session),
+                            user: User = Depends(get_current_user)):
+    _tutor_deck(session, user, course_id, deck_id)
+    inv = invites.regenerate(session, deck_id, user.id)
+    if room := live.room_if_exists(deck_id):
+        live.apply_invite(room, inv.level, close_all=True)
+    return _invite_out(request, inv)
 
 
 # ─── WebSocket ──────────────────────────────────────────────────────
@@ -133,25 +193,29 @@ async def live_ws(ws: WebSocket, course_id: int, deck_id: int) -> None:
     token = ws.cookies.get("access_token", "")
     payload = decode_access_token(token) if token else None
     user_id = payload.get("sub") if payload else None
-    if not user_id:
-        await ws.close(code=4401)
-        return
+    guest = None
     try:
         with Session(engine) as session:
-            user = session.get(User, user_id)
-            if user is None:
-                await ws.close(code=4401)
-                return
-            _deck, is_tutor = _access(session, user, course_id, deck_id)
-            shared = svc.is_shared(session, deck_id)
-            name = user.name
+            user = session.get(User, user_id) if user_id else None
+            if user is not None and invites.is_member(session, user, course_id):
+                _deck, is_tutor = _access(session, user, course_id, deck_id)
+                shared, name = svc.is_shared(session, deck_id), user.name
+            else:       # Gast mit Einladungslink (Cookie)
+                guest = invites.invite_from_cookie(session, ws.cookies, course_id, deck_id)
+                if guest is None:
+                    await ws.close(code=4401 if user is None else 4403)
+                    return
+                is_tutor, user_id, name, shared = False, 0, "Gast", svc.is_shared(session, deck_id)
     except HTTPException:
         await ws.close(code=4403)
         return
 
     await ws.accept()
     room = live.get_room(deck_id, shared)
-    conn = live.Conn(ws, user_id, name, is_tutor)
+    if guest and live.guest_count(room) >= MAX_GUESTS:
+        await ws.close(code=4429)
+        return
+    conn = live.Conn(ws, user_id, name, is_tutor, guest=bool(guest), notes=bool(guest and guest.level == "notes"))
     live.join(room, conn)
     try:
         while not conn.dead:
@@ -237,5 +301,8 @@ async def _handle(room: live.Room, conn: live.Conn, msg: dict) -> None:
         if not conn.allow("live", 5):
             return
         # Dozent macht sich für Studierende (und andere Dozenten) live verfolgbar / nicht mehr
-        conn.live = bool(msg.get("on"))
+        on = bool(msg.get("on"))
+        if on and not conn.live:
+            conn.live_at = time.time()
+        conn.live = on
         live.push_presence(room)

@@ -72,6 +72,7 @@ from services import upload_service
 from config import UPLOAD_MAX_FILE_BYTES
 from services.references_service import build_references_text
 from services.settings_resolver import get_effective_compute_config, get_effective_llm_config
+from services.task_release import solution_release_value
 from services.task_filter import multi_keyword_matches, parse_type_filter, task_matches_challenge
 from services.timeutil import deadline_from_local, deadline_iso, utc_iso
 from services.workspace_presets import (
@@ -278,6 +279,7 @@ async def create_task(
         is_visible=body.get("is_visible", False),  # Default: für Studenten versteckt
         hints_enabled=body.get("hints_enabled", True),
         auto_grading_enabled=body.get("auto_grading_enabled", True),
+        solution_release=solution_release_value(body.get("solution_release")),
         display_order=next_order,
     )
     if task_type == TaskType.WORKSPACE:
@@ -409,6 +411,7 @@ async def get_task(
 
     if is_tutor:
         result["model_solution"] = task.model_solution
+        result["solution_release"] = task.solution_release
         result["is_visible"] = task.is_visible
 
     return result
@@ -467,6 +470,7 @@ async def update_task(
     if "is_visible" in body: task.is_visible = body["is_visible"]
     if "hints_enabled" in body: task.hints_enabled = body["hints_enabled"]
     if "auto_grading_enabled" in body: task.auto_grading_enabled = body["auto_grading_enabled"]
+    if "solution_release" in body: task.solution_release = solution_release_value(body["solution_release"])
 
     # Multiple-Choice: mc_data validieren; bei Fragen wird max_points aus
     # der Punkte-Summe der Fragen berechnet (setzt eingegebene Punkte außer Kraft).
@@ -799,6 +803,7 @@ async def duplicate_task(
         is_visible=task.is_visible,
         hints_enabled=task.hints_enabled,
         auto_grading_enabled=task.auto_grading_enabled,
+        solution_release=task.solution_release,
         # Workspace-Einstellungen (für Text/MC-Tasks irrelevant)
         workspace_timeout=task.workspace_timeout,
         workspace_cpu=task.workspace_cpu,

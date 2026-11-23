@@ -11,6 +11,7 @@
      course {id, name, description, short_info},
      section {id, title, header},  # header = Laufkopf-Text („Kap. N · title“)
      chapter_num (int|None),
+     back_url/back_label (optional; Default: zurück zum Skript),
      is_tutor, current_user, courses, selected_course_id, is_admin
    ───────────────────────────────────────────────────────────────────── #}
 
@@ -205,7 +206,7 @@
 
 {% block content %}
 <div class="spr-toolbar">
-  <a href="/courses/{{ course.id }}/script#chapter-{{ section.id }}">← Zum Skript</a>
+  <a href="{{ back_url or '/courses/%d/script#chapter-%d' % (course.id, section.id) }}">{{ back_label or '← Zum Skript' }}</a>
   <span class="spr-title">{{ section.title }}</span>
   <span class="spr-hint" id="spr-hint">Applets vor dem Export einstellen</span>
   <span class="spr-status" id="spr-status">Wird geladen…</span>
@@ -222,7 +223,7 @@
   // Global für den Markdown-Renderer (Refmap/Xrefs brauchen den Kurs).
   const courseId = {{ course.id }};
   const SECTION_ID = {{ section.id }};
-  const SECTION_TITLE = {{ section.title | tojson }};
+  const SECTION_TITLE = {{ section.title | tojson }};  {# (Aufgaben-PDF: task_print.html nutzt diese Seite mit eigenem Render-Block) #}
 
   const sprContent = document.getElementById('spr-content');
   const sprStatus = document.getElementById('spr-status');
@@ -231,6 +232,7 @@
   // ─── Laden + 1:1-Rendering wie im Skript-Tab (buildSectionCard) ───
   async function sprInit() {
     try {
+      {% block spr_render %}
       const r = await fetch(`/api/script-sections/${SECTION_ID}`, { credentials: 'same-origin' });
       if (!r.ok) throw new Error('Nicht geladen');
       const data = await r.json();
@@ -238,6 +240,7 @@
       document.getElementById('spr-title').innerHTML = renderCaptionMath(SECTION_TITLE);
       // bibliography: Ganzes Kapitel → „Quellen“-Liste für @cite:-Zitationen
       await renderMarkdown(data.content || '', sprContent, { sectionId: SECTION_ID, bibliography: true });
+      {% endblock %}
 
       // Applets: Lazy-Load aufheben, Laden + Auto-Sizing (postMessage-Höhen)
       // abwarten, damit der Export die finale Größe sieht.

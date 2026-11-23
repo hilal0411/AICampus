@@ -1,21 +1,23 @@
 {# ─────────────────────────────────────────────────────────────────────
    Kurs-Teaser (Medium aus der Kurs-Medienbibliothek).
    Kontext: teaser = {url, mime_type, media_type} oder None/leer;
-   wrapper_class für das äußere Div (Default: volle Breite, 16:9).
+   wrapper_class für das äußere Div (Default: volle Breite, 16:9);
+   fit: cover = auf Wrapper zuschneiden (Wrapper gibt Höhe vor);
+   natural = Wrapper passt sich dem Medium an (max. Höhe 20rem; Applet: 16:9).
    Rendering: Video stumm loopend, Applet im Sandbox-Iframe (wie im
    Skript), alles andere (Bilder, SVG) als <img>.
    ───────────────────────────────────────────────────────────────────── #}
-{% macro course_teaser(teaser, wrapper_class="w-full aspect-video overflow-hidden bg-gray-100") %}
+{% macro course_teaser(teaser, wrapper_class="w-full aspect-video overflow-hidden bg-gray-100", fit="cover") %}
 {% if teaser %}
 <div class="{{ wrapper_class }}">
   {% if teaser.mime_type.startswith("video/") %}
   <video src="{{ teaser.url }}" muted loop playsinline autoplay
-         class="w-full h-full object-cover"></video>
+         class="block {{ 'max-w-full max-h-80 w-auto' if fit == 'natural' else 'w-full h-full object-cover' }}"></video>
   {% elif teaser.media_type == "applet" %}
   <iframe src="{{ teaser.url }}" sandbox="allow-scripts" title="Kurs-Teaser"
-          class="w-full h-full border-0 bg-white"></iframe>
+          class="block {{ 'h-80 max-w-full aspect-video' if fit == 'natural' else 'w-full h-full' }} border-0 bg-white"></iframe>
   {% else %}
-  <img src="{{ teaser.url }}" alt="" class="w-full h-full object-cover">
+  <img src="{{ teaser.url }}" alt="" class="block {{ 'max-w-full max-h-80 w-auto' if fit == 'natural' else 'w-full h-full object-cover' }}">
   {% endif %}
 </div>
 {% endif %}

@@ -25,6 +25,8 @@
  *                                                            → "Tab. N: Caption" unter der Tabelle
  *                                                              (Anker tab:label); {zoom=X} (führender Punkt
  *                                                            optional) = Schriftgröße ×X (Slides UND Skript)
+ * Kurztitel (Slides): # Langer Titel {short: Kurz}  → Übertitel auf Folgefolien zeigen „Kurz“;
+ *                    der Zusatz wird in der Überschrift nicht angezeigt (steht vor einem evtl. {#sec:label})
  * Nummerierte Section: ## Titel {#sec:label}      → "K.N[.M]" vor der Überschrift (h2–h6,
  *                                                            kapitellokal; Kapitelnummer aus dem refmap);
  *                                                            Anker sec:label bzw. sec:{sectionId}-{num}
@@ -1018,14 +1020,14 @@ async function renderMarkdown(text, targetElement, options = {}) {
 
   // Globale Label-Map für Querverweise (gecacht; null auf Nicht-Kurs-Seiten).
   // Keys sind kind-prefixed ("eq:test" ≠ "box:test"), s. script-refmap.
-  const refMap = await getCourseRefMap();
+  // Beide Ref-Maps parallel laden (statt nacheinander → ein Roundtrip weniger).
+  const [refMap, slidesRefMap] = await Promise.all([getCourseRefMap(), getCourseSlidesRefMap()]);
   const globalLabels = (refMap && refMap.labels) || {};
   const chapterRef = _chapterRef(refMap, sectionId);
   // Slide-Ref-Map: slide-eigene Labels → S-Nummern (fortlaufend über alle
   // Decks) + Link-Ziele (deckId/h/v). Immer holen (gecacht) — auch
   // Skript-/Aufgaben-Seiten dürfen per @fig:/@eq:/@code: auf Slide-Objekte
   // referenzieren.
-  const slidesRefMap = await getCourseSlidesRefMap();
   const slidesLabels = (slidesRefMap && slidesRefMap.labels) || {};
   const slidesMaxSFig = (slidesRefMap && slidesRefMap.maxSFig) || 0;
   const slidesMaxSEq = (slidesRefMap && slidesRefMap.maxSEq) || 0;
@@ -2150,6 +2152,12 @@ async function renderMarkdown(text, targetElement, options = {}) {
   {
     const frag = document.createElement('div');
     frag.innerHTML = html;
+    // {short: Kurztitel} (Slides: Kurzform für die Übertitel, s. slides.js) wird
+    // nicht angezeigt; steht am Zeilenende, ggf. vor {#sec:label}.
+    frag.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
+      const sm = /\s*\{short:[\s\S]*?\}(?=\s*(?:\{#sec:[\p{L}0-9_-]+\})?\s*$)/u.exec(h.innerHTML);
+      if (sm) h.innerHTML = h.innerHTML.slice(0, sm.index) + h.innerHTML.slice(sm.index + sm[0].length);
+    });
     let n2 = 0;
     let n3 = 0;
     let n4 = 0;
@@ -2209,10 +2217,11 @@ async function renderMarkdown(text, targetElement, options = {}) {
   // 5) unbekannt → ❓.
   // @box: zeigt den Box-Typ-Titel an (CALLOUT_TYPES; Typ-Quelle:
   // Skript-Ref-Map → Slide-Ref-Map → lokal).
-  // tipDollarEsc = $-Escape des data-xref-tip-JSONs: Fließtext (6b) gibt
-  // '$$$$', weil dort html.replace(ph, refHtml) ein Escape-Level isst;
-  // Captions geben '$', weil die figHtml-Ebene (6a: figHtml.replace(/\$/g,
-  // '$$$$')) dasselbe Niveau übernimmt.
+  // tipDollarEsc = $-Escape des data-xref-tip-JSONs (wird per Callback
+  // LITERAL eingesetzt): Fließtext (6b) gibt '$$', weil dort
+  // html.replace(ph, refHtml) ein Escape-Level isst ($$ → $); Captions geben
+  // '$', weil die figHtml-Ebene (6a: figHtml.replace(/\$/g, '$$$$')) dasselbe
+  // Niveau übernimmt.
   const resolveXrefHtml = (kindRaw, label, tipDollarEsc) => {
     const kind = kindRaw === 'kap' ? 'sec' : kindRaw;
     const local =
@@ -2601,9 +2610,9 @@ async function renderMarkdown(text, targetElement, options = {}) {
       return;
     }
     // Auflösung + Hover-Vorschau: resolveXrefHtml (gleiche Logik wie
-    // Figuren-Captions, s. dort). '$$$$' = ein $-Escape-Level, das dieser
+    // Figuren-Captions, s. dort). '$$' = ein $-Escape-Level, das dieser
     // html.replace isst (data-xref-tip-Konvention: $$ pro Formel-$).
-    html = html.replace(`%%XREF_${idx}%%`, resolveXrefHtml(x.kind, x.label, '$$$$'));
+    html = html.replace(`%%XREF_${idx}%%`, resolveXrefHtml(x.kind, x.label, '$$'));
   });
 
   // 6b. Quellenverzeichnis: „Quellen“-Liste ans Dokument-Ende (nur bei options.bibliography

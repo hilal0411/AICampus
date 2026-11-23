@@ -62,10 +62,11 @@ from database.models import (
     UserCourse,
     Submission,
 )
-from services.auth_service import get_current_user, hash_password, require_course_access
+from services.auth_service import get_current_user, get_optional_user, hash_password, require_course_access
 from services.grading_service import max_grading_seconds
 from services import analytics, media_service, import_service, preview_proxy, timeutil, notifications
 from services.media_service import sync_media_usages
+from services.task_release import solution_released
 from services.mc_service import (
     McValidationError,
     parse_mc_data,
@@ -73,7 +74,7 @@ from services.mc_service import (
     tutor_view as _mc_tutor_view,
 )
 from services import image_spec_service
-from services import slide_index_service
+from services import slide_index_service, slide_invite_service
 from services import upload_service
 from services.task_filter import multi_keyword_matches, parse_type_filter
 from services import trash_service
@@ -87,7 +88,7 @@ from services.slides_service import (
 )
 
 from api import blind_grading
-from api import admin, agent_api, analytics as analytics_api, auth, course_members, course_transfer, dm, forum, importer, image_specs, media as media_api, materials as materials_api, mcp_context, mcp_oauth, mcp_server as mcp_server_api, mcp_tokens, notifications as notifications_api, push as push_api, references, review_workspace, script as script_api, script_questions, slide_annotations as slide_annotations_api, slides as slides_api, student, tutor, user_settings, versions as versions_api
+from api import admin, agent_api, analytics as analytics_api, auth, course_members, course_search, course_transfer, dm, forum, importer, image_specs, media as media_api, materials as materials_api, mcp_context, mcp_oauth, mcp_server as mcp_server_api, mcp_tokens, notifications as notifications_api, push as push_api, references, review_workspace, script as script_api, script_questions, slide_annotations as slide_annotations_api, slides as slides_api, student, tutor, user_settings, versions as versions_api
 
 
 def _calculate_percentile(my_score: float, other_scores: list[float]) -> int:
@@ -423,6 +424,7 @@ app.include_router(image_specs.router)
 app.include_router(tutor.router)
 app.include_router(blind_grading.router)  # /api/blind/… (Blind-Grading-Studie)
 app.include_router(course_members.router)
+app.include_router(course_search.router)  # /api/courses/{id}/search (Info-Tab-Suche)
 app.include_router(course_transfer.router)  # /api/courses/{id}/transfer/… (Export/Import)
 app.include_router(student.router)
 app.include_router(review_workspace.router)  # /api/review/… (Review-Workspace)
@@ -581,6 +583,20 @@ def _user_ctx(user: User, role: str) -> dict[str, Any]:
     }
 
 
+def _course_teaser(session: Session, course: Course) -> dict | None:
+    """Teaser-Medium des Kurses ({url, mime_type, media_type}) oder None."""
+    if not course.teaser_media_id:
+        return None
+    m = session.get(CourseMedia, course.teaser_media_id)
+    if not m or m.deleted_at:
+        return None
+    return {
+        "url": media_service.media_url(m),
+        "mime_type": m.mime_type,
+        "media_type": m.media_type,
+    }
+
+
 def _course_tab_context(
     session: Session,
     user: User,
@@ -635,6 +651,17 @@ def _course_tab_context(
     ).all()
 
     tabs: list[dict[str, Any]] = []
+    # Info: für alle Kurs-Mitglieder + Admins (erster Tab, Default-Landing)
+    if membership is not None or is_admin:
+        tabs.append(
+            {
+                "key": "info",
+                "icon": "ℹ️",
+                "label": "Info",
+                "url": f"/courses/{course_id}/info",
+                "active": active_tab == "info",
+            }
+        )
     if is_tutor or is_admin or visible_sections:
         tabs.append(
             {
@@ -1313,21 +1340,33 @@ async def course_page(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Kurs-Start: leitet zum Skript weiter (falls sichtbar), sonst zu den Aufgaben, sonst zum Forum."""
+    """Kurs-Start: leitet zum Info-Tab weiter."""
     membership, ctx = _course_tab_context(
-        session, user, request, course_id, active_tab="tasks"
+        session, user, request, course_id, active_tab="info"
     )
 
-    if not membership:
+    if not membership and not ctx["is_admin"]:
         raise HTTPException(403, "Du bist kein Mitglied dieses Kurses.")
 
-    # Standard-Landing: Skript (wenn der Nutzer es sieht), sonst Aufgaben,
-    # sonst Forum (verbleibender Tab, wenn auch keine sichtbaren Aufgaben da sind).
-    if ctx["is_tutor"] or ctx["is_admin"] or ctx["has_visible_sections"]:
-        return RedirectResponse(url=f"/courses/{course_id}/script", status_code=302)
-    if ctx["has_visible_tasks"]:
-        return RedirectResponse(url=f"/courses/{course_id}/tasks", status_code=302)
-    return RedirectResponse(url=f"/courses/{course_id}/forum", status_code=302)
+    return RedirectResponse(url=f"/courses/{course_id}/info", status_code=302)
+
+
+@app.get("/courses/{course_id}/info", response_class=HTMLResponse)
+async def course_info_page(
+    course_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Kurs-Tab 'Info': Teaser + Beschreibung (für alle Kurs-Mitglieder + Admins)."""
+    membership, ctx = _course_tab_context(
+        session, user, request, course_id, active_tab="info"
+    )
+    if not membership and not ctx["is_admin"]:
+        raise HTTPException(403, "Du bist kein Mitglied dieses Kurses.")
+    ctx["page_title"] = f"Info — {ctx['course']['name']}"
+    ctx["teaser"] = _course_teaser(session, session.get(Course, course_id))
+    return templates.TemplateResponse("course/info.html", ctx)
 
 
 @app.get("/api/courses/{course_id}/tasks/list-html")
@@ -1739,15 +1778,38 @@ async def slides_deck_page(
     return templates.TemplateResponse("course/slides_edit.html", ctx)
 
 
+@app.get("/i/{token}", include_in_schema=False)
+async def invite_link(
+    token: str,
+    request: Request,
+    session: Session = Depends(get_session),
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Einladungslink (Taste I): Gast-Cookie setzen und auf die Präsentation weiterleiten."""
+    inv = slide_invite_service.by_token(session, token)
+    headers = {"Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
+    if inv is None:
+        return templates.TemplateResponse(
+            "invite_invalid.html", {"request": request, "page_title": "Link ungültig"},
+            status_code=404, headers=headers)
+    deck = session.get(CourseMaterial, inv.deck_id)
+    resp = RedirectResponse(f"/courses/{deck.course_id}/slides/{deck.id}/present", status_code=302, headers=headers)
+    if not slide_invite_service.is_member(session, user, deck.course_id):   # Mitglieder brauchen kein Gast-Cookie
+        resp.set_cookie(slide_invite_service.COOKIE, token, max_age=slide_invite_service.COOKIE_MAX_AGE,
+                        httponly=True, samesite="lax", secure=_public_base_url(request).startswith("https"))
+    return resp
+
+
 @app.get("/courses/{course_id}/slides/{deck_id}/present")
 async def slides_present_page(
     course_id: int,
     deck_id: int,
     request: Request,
     session: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_user),
 ):
-    """Präsentation (Reveal.js) / PDF-Export (mit ?print-pdf)."""
+    """Präsentation (Reveal.js) / PDF-Export (mit ?print-pdf). Gäste mit Einladungslink: Studi-Ansicht."""
+    guest = slide_invite_service.guest_for(request, session, user, course_id, deck_id)
     course = session.get(Course, course_id)
     if not course:
         raise HTTPException(404, "Kurs nicht gefunden.")
@@ -1755,27 +1817,29 @@ async def slides_present_page(
     if not deck or deck.course_id != course_id or deck.material_type != MaterialType.SLIDES:
         raise HTTPException(404, "Slide-Deck nicht gefunden.")
 
-    membership = session.exec(
-        select(UserCourse)
-        .where(UserCourse.user_id == user.id)
-        .where(UserCourse.course_id == course_id)
-    ).first()
-    is_admin = user.role == GlobalUserRole.ADMIN
-    if not membership and not is_admin:
-        raise HTTPException(403, "Du bist kein Mitglied dieses Kurses.")
-    role = membership.role_in_course if membership else None
-    is_tutor = is_admin or role in (CourseRole.PROF, CourseRole.TUTOR)
-    if not deck.is_visible and not is_tutor:
-        raise HTTPException(404, "Slide-Deck nicht gefunden.")
+    if guest:
+        role, is_admin, is_tutor = None, False, False
+    else:
+        membership = session.exec(
+            select(UserCourse)
+            .where(UserCourse.user_id == user.id)
+            .where(UserCourse.course_id == course_id)
+        ).first()
+        is_admin = user.role == GlobalUserRole.ADMIN
+        role = membership.role_in_course if membership else None
+        is_tutor = is_admin or role in (CourseRole.PROF, CourseRole.TUTOR)
+        if not deck.is_visible and not is_tutor:
+            raise HTTPException(404, "Slide-Deck nicht gefunden.")
 
     # Volleigenständige Seite (ohne Kurs-Tab-Leiste): Kontext manuell bauen
     ctx = {
         "request": request,
         "page_title": f"{deck.title} — Präsentation",
-        "current_user": _user_ctx(user, role.value if role else "ADMIN"),
-        "courses": _get_user_courses(user, session),
+        "current_user": None if guest else _user_ctx(user, role.value if role else "ADMIN"),
+        "courses": [] if guest else _get_user_courses(user, session),
         "selected_course_id": course_id,
         "is_admin": is_admin,
+        "is_guest": bool(guest),
         "course": {
             "id": course.id,
             "name": course.name,
@@ -1996,14 +2060,17 @@ def _with_applet_height_script(html: str) -> str:
 async def serve_media(
     course_id: int,
     filename: str,
+    request: Request,
     session: Session = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_user),
 ):
     """Authentifizierter Medien-Versand (kein Static-Mount!).
 
     Zugriff für alle Kurs-Mitglieder. Wer ein Medium sehen darf, steuert
     die Sichtbarkeit des einbindenden Inhalts (Aufgabe/Skript/Slides).
+    Gäste mit Einladungslink: nur Medien, die im Deck vorkommen.
     """
+    guest = slide_invite_service.guest_for(request, session, user, course_id)
     if not re.fullmatch(r"[A-Za-z0-9._\-]+", filename):
         raise HTTPException(404, "Medium nicht gefunden.")
 
@@ -2013,14 +2080,8 @@ async def serve_media(
     if not media:
         raise HTTPException(404, "Medium nicht gefunden.")
 
-    if user.role != GlobalUserRole.ADMIN:
-        membership = session.exec(
-            select(UserCourse)
-            .where(UserCourse.user_id == user.id)
-            .where(UserCourse.course_id == course_id)
-        ).first()
-        if not membership:
-            raise HTTPException(403, "Du bist kein Mitglied dieses Kurses.")
+    if guest and not slide_invite_service.deck_uses_media(session, guest, filename):
+        raise HTTPException(404, "Medium nicht gefunden.")
 
     path = media_service.resolve_media_path(course_id, filename)
     if not path:
@@ -2260,15 +2321,7 @@ async def join_page(
         raise HTTPException(404, "Kurs nicht gefunden.")
 
     # Kurs-Teaser (Medium aus den Kurs-Einstellungen) für die Einladungsseite
-    teaser = None
-    if course.teaser_media_id:
-        teaser_media = session.get(CourseMedia, course.teaser_media_id)
-        if teaser_media and not teaser_media.deleted_at:
-            teaser = {
-                "url": media_service.media_url(teaser_media),
-                "mime_type": teaser_media.mime_type,
-                "media_type": teaser_media.media_type,
-            }
+    teaser = _course_teaser(session, course)
 
     user = None
     try:
@@ -2654,6 +2707,13 @@ async def task_page(
         task_percentile = None
         task_group_avg = None
 
+    # Musterlösung nur an Studenten (bzw. Tutor in Student-Ansicht), wenn freigegeben —
+    # sonst gelangt sie gar nicht erst ins HTML.
+    student_solution = (
+        task.model_solution
+        if (not is_tutor or is_student_view) and solution_released(task, len(my_submissions))
+        else None)
+
     return templates.TemplateResponse(
         template,
         {
@@ -2663,6 +2723,7 @@ async def task_page(
             "courses": courses,
             "selected_course_id": course_id,
             "is_admin": user.role == GlobalUserRole.ADMIN,
+            "student_solution": student_solution,
             "course": {
                 "id": course.id,
                 "name": course.name,
@@ -2682,6 +2743,7 @@ async def task_page(
                 "is_visible": task.is_visible if is_tutor else None,
                 "hints_enabled": task.hints_enabled,
                 "auto_grading_enabled": task.auto_grading_enabled,
+                "solution_release": task.solution_release if is_tutor else None,
                 # Workspace: Main-Datei für alle (Editor-Modus),
                 # Spec/Dataset/Status nur für Tutoren
                 "workspace_main_file": task.workspace_main_file,
@@ -2727,6 +2789,9 @@ async def task_page(
             "my_submissions": my_submissions,
             "latest_points": latest_points,
             "total_attempts": len(my_submissions),
+            # alle Versuche verbraucht → keine Abgabe mehr (analog zur abgelaufenen Deadline)
+            "attempts_exhausted": (task.task_type.value != "extern" and bool(task.max_attempts)
+                                    and len(my_submissions) >= task.max_attempts),
             "task_percentile": task_percentile,
             "task_group_avg": task_group_avg,
             # Preview-Subdomain-Basis (leer/null = aus, s. config)
@@ -2741,6 +2806,102 @@ async def task_page(
             "next_task": {"id": next_task.id, "title": next_task.title} if next_task else None,
         },
     )
+
+
+@app.get("/courses/{course_id}/tasks/{task_id}/print")
+async def task_print_page(
+    course_id: int,
+    task_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """PDF-Export einer Aufgabe (Studierenden-Sicht): Aufgabenstellung, eigene
+    letzte Einreichung, Feedback und — falls freigegeben — Musterlösung.
+    Nutzt die Print-Seite des Skript-Exports (script_print.html)."""
+    course = session.get(Course, course_id)
+    task = session.get(Task, task_id)
+    if not course or not task or task.course_id != course_id:
+        raise HTTPException(404, "Aufgabe nicht gefunden.")
+    membership = session.exec(
+        select(UserCourse)
+        .where(UserCourse.user_id == user.id)
+        .where(UserCourse.course_id == course_id)
+    ).first()
+    if not membership:
+        raise HTTPException(403, "Kein Zugriff.")
+    is_tutor = membership.role_in_course in (CourseRole.PROF, CourseRole.TUTOR)
+    if not is_tutor and not task.is_visible:
+        raise HTTPException(404, "Aufgabe nicht gefunden oder noch nicht freigeschaltet.")
+
+    subs = session.exec(
+        select(Submission)
+        .where(Submission.task_id == task.id)
+        .where(Submission.student_id == user.id)
+        .order_by(Submission.submitted_at.desc())  # type: ignore[attr-defined]
+    ).all()
+    ttype = task.task_type.value
+    sub_data = None
+    feedback = []
+    points = None
+    if subs:
+        sub = subs[0]
+        sub_data = {
+            "number": sub.attempt_number,
+            "submitted_at": timeutil.utc_iso(sub.submitted_at),
+            "solution": sub.solution if ttype in ("text", "upload", "workspace", "extern") else None,
+            "upload_file": sub.upload_file,
+            "has_workspace": sub.workspace_snapshot is not None,
+            "mc": None,
+        }
+        if ttype == "mc" and sub.mc_result:
+            try:
+                res = json.loads(sub.mc_result)
+                stems = [q.get("question", "") for q in parse_mc_data(task.mc_data)["questions"]]
+                sub_data["mc"] = [
+                    {"question": stems[q["index"]] if q["index"] < len(stems) else "",
+                     "points": q["points"], "earned": q["earned"],
+                     "multi_select": q.get("multi_select", False), "options": q["options"]}
+                    for q in res.get("questions", [])]
+            except (ValueError, KeyError, McValidationError):
+                sub_data["mc"] = None
+        human = [fb for fb in sub.feedback_list if fb.source.value == "human"]
+        pts_src = human or list(sub.feedback_list)
+        points = max((fb.points_earned for fb in pts_src), default=None)
+        feedback = [
+            {"giver": fb.giver.name if fb.giver else "LLM", "source": fb.source.value,
+             "points": fb.points_earned, "comment": fb.comment or ""}
+            for fb in sub.feedback_list]
+
+    data = {
+        "type": ttype,
+        "max_points": task.max_points,
+        "points": points,
+        "attempts": len(subs),
+        "max_attempts": task.max_attempts,
+        "deadline": timeutil.deadline_iso(task.deadline),
+        "description": task.description or "",
+        "submission": sub_data,
+        "feedback": feedback,
+        "model_solution": task.model_solution if solution_released(task, len(subs)) else None,
+    }
+    ctx = {
+        "request": request,
+        "page_title": f"{course.name} - {task.title}",
+        "current_user": _user_ctx(user, membership.role_in_course.value),
+        "courses": _get_user_courses(user, session),
+        "selected_course_id": course_id,
+        "is_admin": user.role == GlobalUserRole.ADMIN,
+        "course": {"id": course.id, "name": course.name,
+                   "description": course.description, "short_info": course.short_info},
+        "section": {"id": task.id, "title": task.title, "header": f"Aufgabe · {task.title}"},
+        "chapter_num": None,
+        "is_tutor": is_tutor,
+        "back_url": f"/courses/{course_id}/tasks/{task_id}",
+        "back_label": "← Zur Aufgabe",
+        "print_data": data,
+    }
+    return templates.TemplateResponse("student/task_print.html", ctx)
 
 
 @app.get("/courses/{course_id}/overview")

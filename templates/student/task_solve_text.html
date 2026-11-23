@@ -1,4 +1,5 @@
 {% extends "student/task_solve_base.html" %}
+{% from "partials/icons.html" import chevron %}
 
 {% block solution_area %}
         <!-- ─── TEXTAUFGABE ─────────────────────────────────── -->
@@ -114,11 +115,11 @@
                     </div>
                     <div id="latex-undo-redo-btns" class="flex items-center gap-0.5 bg-white border border-gray-300 rounded p-0.5">
                       <button id="latex-undo-btn" type="button" class="text-gray-300 w-8 h-8 flex items-center justify-center rounded text-sm font-bold transition cursor-default" title="Undo">
-                        <
+                        {{ chevron('left') }}
                       </button>
                       <div class="w-px h-5 bg-gray-300"></div>
                       <button id="latex-redo-btn" type="button" class="text-gray-300 w-8 h-8 flex items-center justify-center rounded text-sm font-bold transition cursor-default" title="Redo">
-                        >
+                        {{ chevron('right') }}
                       </button>
                     </div>
                   </div>

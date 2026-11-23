@@ -1,4 +1,5 @@
 {% extends "course/base.html" %}
+{% set code_editor = true %}
 
 {% block course_content %}
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -34,8 +35,10 @@
   <!-- Tab: Kurs-Einstellungen -->
   <div id="settings-tab-settings" class="settings-panel">
     <div class="max-w-2xl">
-      <div class="card py-6">
-        <form id="course-settings-form" class="space-y-4">
+      <div class="card">
+        {# Autosave + Versions-History: window.AV (autosave-versions.js) befüllt den Slot #}
+        <div id="av-course-slot" class="flex items-center gap-2 mb-4"></div>
+        <form id="course-settings-form" class="space-y-4" onsubmit="return false">
           <div>
             <label for="settings-name" class="block text-sm font-medium text-gray-700 mb-1">Titel</label>
             <input id="settings-name" type="text"
@@ -50,11 +53,13 @@
                    value="{{ course.short_info }}" maxlength="50" placeholder="z.B. WS 2025/26 oder Modulnummer (optional)">
           </div>
 
-          <div>
-            <label for="settings-description" class="block text-sm font-medium text-gray-700 mb-1">Beschreibung</label>
-            <textarea id="settings-description" rows="4"
-                      class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                      maxlength="2000">{{ course.description }}</textarea>
+          <div id="settings-description-container">
+            <div class="flex items-center justify-between mb-1">
+              <label for="settings-description" class="block text-sm font-medium text-gray-700">Beschreibung <span class="text-gray-400 font-normal">(Markdown, wird im Info-Tab angezeigt)</span></label>
+              <div id="settings-description-anchor" class="flex items-center"></div>
+            </div>
+            <textarea id="settings-description" rows="6"
+                      class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">{{ course.description }}</textarea>
           </div>
 
           <div>
@@ -67,13 +72,6 @@
             <p class="text-xs text-gray-400 mt-1">
               Wird auf dem Dashboard (Kurs-Karte) und der Einladungsseite angezeigt.
             </p>
-          </div>
-
-          <div class="flex justify-end pt-2">
-            <button type="submit"
-                    class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-blue-700 transition font-semibold">
-              Speichern
-            </button>
           </div>
         </form>
       </div>
@@ -251,6 +249,42 @@
         <div>
           <h4 class="text-sm font-medium text-gray-600 mb-2">Top-Aufgaben</h4>
           <div id="ca-hint-top-tasks" class="overflow-x-auto"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Skript-Fragen -->
+    <div class="card p-4 mt-4">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+        <h3 class="font-semibold text-gray-800">Skript-Fragen</h3>
+        <span class="text-xs text-gray-400">Fragen der Studierenden im Skript (nur dieser Kurs)</span>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-sq-kpi-questions" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Fragen (Fenster)</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-sq-kpi-students" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Fragende Studierende</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-sq-kpi-llm" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">KI-Antworten</div>
+        </div>
+        <div class="bg-gray-50 rounded-lg p-3 text-center">
+          <div id="ca-sq-kpi-errors" class="text-xl font-bold text-gray-900">–</div>
+          <div class="text-xs text-gray-500 mt-1">Fehler</div>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <div>
+          <h4 class="text-sm font-medium text-gray-600 mb-2">Fragen pro Tag</h4>
+          <div class="h-56 relative"><canvas id="ca-sq-daily-chart"></canvas></div>
+        </div>
+        <div>
+          <h4 class="text-sm font-medium text-gray-600 mb-2">Top-Kapitel</h4>
+          <div id="ca-sq-top-sections" class="overflow-x-auto"></div>
         </div>
       </div>
     </div>
@@ -481,6 +515,9 @@
     activeBtn.classList.add('bg-blue-50', 'text-blue-700', 'font-medium');
     activeBtn.classList.remove('text-gray-600');
 
+    // Beschreibungs-Editor wurde evtl. im verborgenen Panel initialisiert
+    if (tab === 'settings' && window.courseDescEditor && courseDescEditor.cm) courseDescEditor.cm.refresh();
+
     // Analytics: Daten vom Server laden
     if (tab === 'analytics') loadCourseAnalytics();
 
@@ -497,6 +534,7 @@
   let caFbAttemptsChart = null;
   let caFbScatterChart = null;
   let caHintDailyChart = null;
+  let caSqDailyChart = null;
 
   function caEsc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
@@ -756,6 +794,49 @@
       </table>`;
     }
 
+    // Skript-Fragen
+    const sq = data.script_questions || {};
+    document.getElementById('ca-sq-kpi-questions').textContent = sq.questions ?? 0;
+    document.getElementById('ca-sq-kpi-students').textContent = sq.students ?? 0;
+    document.getElementById('ca-sq-kpi-llm').textContent = sq.llm_answers ?? 0;
+    document.getElementById('ca-sq-kpi-errors').textContent = sq.errors ?? 0;
+    if (caSqDailyChart) caSqDailyChart.destroy();
+    caSqDailyChart = new Chart(document.getElementById('ca-sq-daily-chart'), {
+      type: 'bar',
+      data: {
+        labels: (sq.daily || []).map(d => d.date.slice(5).replace('-', '.')),
+        datasets: [{
+          label: 'Fragen',
+          data: (sq.daily || []).map(d => d.count),
+          backgroundColor: 'rgba(99, 102, 241, 0.55)',
+          hoverBackgroundColor: 'rgba(99, 102, 241, 0.8)',
+          borderRadius: 2,
+        }],
+      },
+      options: {
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, ticks: { stepSize: 1 } },
+          x: { grid: { display: false } },
+        },
+      },
+    });
+    const sqTopEl = document.getElementById('ca-sq-top-sections');
+    if (!sq.top_sections || !sq.top_sections.length) {
+      sqTopEl.innerHTML = '<div class="text-center py-4 text-gray-400 text-xs">Keine Fragen im gewählten Zeitraum.</div>';
+    } else {
+      const sqTotal = sq.top_sections.reduce((s, r) => s + r.count, 0);
+      sqTopEl.innerHTML = `<table class="w-full border-collapse">
+        <tr class="bg-gray-100">${['Kapitel', 'Fragen', 'Studenten'].map(h => `<th class="text-left py-2 px-3 text-sm font-semibold">${h}</th>`).join('')}</tr>
+        ${sq.top_sections.map(r => `<tr class="hover:bg-gray-50 border-t">
+          <td class="py-2 px-3 text-sm font-medium">${caEsc(r.title)}</td>
+          <td class="py-2 px-3 text-sm text-center">${r.count} <span class="text-gray-400 text-xs">(${sqTotal ? Math.round(r.count / sqTotal * 100) : 0}%)</span></td>
+          <td class="py-2 px-3 text-sm text-center">${r.students}</td>
+        </tr>`).join('')}
+      </table>`;
+    }
+
     // Handschrift → LaTeX
     const hw = data.handwriting || {};
     document.getElementById('ca-hw-kpi-calls').textContent = hw.calls ?? 0;
@@ -769,54 +850,11 @@
   </script>
 
   <script>
-  document.getElementById('course-settings-form').addEventListener('submit', async function (e) {
-    e.preventDefault();
-
-    const name = document.getElementById('settings-name').value.trim();
-    const shortInfo = document.getElementById('settings-short-info').value.trim();
-    const description = document.getElementById('settings-description').value.trim();
-    const teaserSel = document.getElementById('settings-teaser');
-    const teaserMediaId = teaserSel && teaserSel.value !== '' ? parseInt(teaserSel.value, 10) : null;
-
-    if (!name) {
-      showToast('Titel darf nicht leer sein.', 'error');
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/courses/' + courseId + '/name', {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name,
-          short_info: shortInfo,
-          description: description,
-          teaser_media_id: teaserMediaId,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data.detail || 'Fehler beim Speichern.', 'error');
-        return;
-      }
-
-      // Header im DOM aktualisieren
-      const h1El = document.getElementById('course-name');
-      const pEl = document.getElementById('course-subtitle');
-      if (h1El) h1El.textContent = name;
-      if (pEl) pEl.textContent = [shortInfo, description].filter(Boolean).join(' — ');
-
-      showToast(data.message || 'Kurs aktualisiert.', 'success');
-    } catch (err) {
-      showToast('Fehler: ' + err.message, 'error');
-    }
-  });
-
-  // ─── Teaser-Medium: Auswahl aus den Kurs-Medien befüllen ─────────
   const teaserMediaMap = {}; // media_id → {url, mime_type, media_type}
   const courseTeaserMediaId = {{ course.teaser_media_id | tojson }};
+  let teaserLoaded = false;  // Optionsliste geladen? (sonst Teaser beim Autosave nicht anfassen)
+
+  // ─── Teaser-Medium: Auswahl aus den Kurs-Medien befüllen ─────────
 
   function updateTeaserPreview() {
     const sel = document.getElementById('settings-teaser');
@@ -853,6 +891,7 @@
         teaserMediaMap[m.id] = { url: m.url, mime_type: m.mime_type, media_type: m.media_type };
       }
       if (courseTeaserMediaId) sel.value = String(courseTeaserMediaId);
+      teaserLoaded = true;
     } catch (err) { /* Teaser-Auswahl ist optional */ }
     updateTeaserPreview();
   }
@@ -3394,11 +3433,6 @@
                  class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
         </div>
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">Beschreibung</label>
-          <textarea id="duplicate-course-desc" rows="2" placeholder="Kurze Beschreibung..."
-                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"></textarea>
-        </div>
-        <div>
           <label class="block text-sm font-medium text-gray-700 mb-1">Kurzbeschreibung</label>
           <input type="text" id="duplicate-course-short-info" placeholder="z.B. WS 2025/26 oder Modulnummer (optional)"
                  maxlength="50" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
@@ -3416,13 +3450,11 @@
   // ─── Kurs duplizieren ──────────────────────────────────────────
   const duplicateDefaults = {
     name: {{ course.name | tojson }},
-    description: {{ course.description | tojson }},
     short_info: {{ course.short_info | tojson }},
   };
 
   function showDuplicateCourseModal() {
     document.getElementById('duplicate-course-name').value = duplicateDefaults.name + ' (Kopie)';
-    document.getElementById('duplicate-course-desc').value = duplicateDefaults.description;
     document.getElementById('duplicate-course-short-info').value = duplicateDefaults.short_info;
     document.getElementById('duplicate-course-modal').classList.remove('hidden');
   }
@@ -3430,13 +3462,11 @@
   function closeDuplicateCourseModal() {
     document.getElementById('duplicate-course-modal').classList.add('hidden');
     document.getElementById('duplicate-course-name').value = '';
-    document.getElementById('duplicate-course-desc').value = '';
     document.getElementById('duplicate-course-short-info').value = '';
   }
 
   async function duplicateCourse() {
     const name = document.getElementById('duplicate-course-name').value.trim();
-    const description = document.getElementById('duplicate-course-desc').value.trim();
     const shortInfo = document.getElementById('duplicate-course-short-info').value.trim();
 
     if (!name) {
@@ -3449,7 +3479,7 @@
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description, short_info: shortInfo }),
+        body: JSON.stringify({ name, short_info: shortInfo }),
       });
 
       const data = await res.json();
@@ -3876,4 +3906,65 @@
     window.atImportEnsure = () => importWidget.ensureLoaded();
   })();
   </script>
+{% endblock %}
+
+{% block extra_scripts %}
+{# AV (autosave-versions.js) wird erst in base.html nach course_content geladen #}
+<script>
+  // ─── Autosave + Versions-History (autosave-versions.js, entity_type "course") ──
+  // Wie bei Skript-/Folien-/Aufgaben-Editor: Änderungen werden automatisch
+  // gespeichert, 🕓 Versionen stellt frühere Stände wieder her.
+  const nameInput = document.getElementById('settings-name');
+  const shortInfoInput = document.getElementById('settings-short-info');
+  const teaserSelect = document.getElementById('settings-teaser');
+  let av = null;
+
+  window.courseDescEditor = createMdSplitView('settings-description-container', {
+    textareaId: 'settings-description',
+    toggleAnchor: 'settings-description-anchor',
+    storageKey: 'course-desc-panes-h',
+    bibliography: true,
+    onValueChange: () => av && av.onChange(),
+  });
+  const descriptionGet = () => courseDescEditor ? courseDescEditor.getValue() : document.getElementById('settings-description').value;
+
+  function avPayload() {
+    return {
+      name: nameInput.value.trim(),
+      short_info: shortInfoInput.value.trim().slice(0, 50),
+      description: descriptionGet().trim(),
+      teaser_media_id: teaserLoaded
+        ? (teaserSelect.value !== '' ? parseInt(teaserSelect.value, 10) : null)
+        : courseTeaserMediaId,
+    };
+  }
+
+  // Kurs-Header (Titel + Kurzinfo) mit dem gespeicherten Stand synchron halten
+  function syncCourseHeader(p) {
+    const h1El = document.getElementById('course-name');
+    const pEl = document.getElementById('course-subtitle');
+    if (h1El) h1El.textContent = p.name;
+    if (pEl) pEl.textContent = p.short_info || '';
+  }
+
+  av = AV.create({
+    entityType: 'course',
+    entityId: courseId,
+    getPayload: avPayload,
+    shouldSave: (p) => !!p.name,
+    onSaved: () => syncCourseHeader(avPayload()),
+    applyPayload: (p) => {
+      nameInput.value = p.name || '';
+      shortInfoInput.value = p.short_info || '';
+      if (courseDescEditor) courseDescEditor.setValue(p.description || '');
+      else document.getElementById('settings-description').value = p.description || '';
+      teaserSelect.value = p.teaser_media_id ? String(p.teaser_media_id) : '';
+      updateTeaserPreview();
+      syncCourseHeader(p);
+    },
+    hostEl: document.getElementById('av-course-slot'),
+  });
+  [nameInput, shortInfoInput].forEach((el) => el.addEventListener('input', () => av.onChange()));
+  teaserSelect.addEventListener('change', () => av.onChange());
+</script>
 {% endblock %}
