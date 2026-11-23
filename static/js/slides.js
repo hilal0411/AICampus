@@ -240,6 +240,44 @@ function _collectCitedKeys(content) {
   return keys;
 }
 
+/** Übertitel („Brotkrumen“): Beginnt eine Folie mit einer Überschrift der
+ *  Ebene L, bekommt sie `crumbs` = Titel der zuletzt gesehenen Überschriften
+ *  der Ebenen < L (z. B. „H1 > H2“ für eine H3-Folie). Renderer zeigt sie
+ *  klein über dem Titel (slides.css, .aicampus-crumbs). Folien ohne führende
+ *  Überschrift ändern nichts. */
+function _assignCrumbs(slides) {
+  const titles = []; // titles[level] = Text der letzten Überschrift dieser Ebene
+  const visit = (slide) => {
+    if (slide.children.length) return slide.children.forEach(visit);
+    const m = (slide.columns[0] || "").match(/^(#{1,6})[ \t]+(.+)/);
+    if (!m) return;
+    const level = m[1].length;
+    const crumbs = titles.slice(1, level).filter(Boolean);
+    if (crumbs.length) slide.crumbs = crumbs;
+    titles[level] = m[2]
+      .replace(/\s*\{[^}]*\}\s*$/, "") // Attribut-/Label-Suffix {#…}
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // Links → Text
+      .replace(/[*_`]/g, "")
+      .trim();
+    titles.length = level + 1; // tiefere Ebenen verwerfen
+  };
+  slides.forEach(visit);
+}
+
+// Chevron wie partials/icons.html (chevron 'right').
+const _CRUMB_CHEVRON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+function _crumbsEl(crumbs) {
+  const el = document.createElement("span");
+  el.className = "aicampus-crumbs";
+  crumbs.forEach((t, i) => {
+    if (i) el.insertAdjacentHTML("beforeend", _CRUMB_CHEVRON);
+    el.appendChild(document.createElement("span")).textContent = t;
+  });
+  return el;
+}
+
 async function parseSlides(content, slideUids) {
   if (!content || !content.trim()) return [];
   // Manuell geschriebene Quellen-Folien (altes Import-Prompt-Format,
@@ -271,6 +309,7 @@ async function parseSlides(content, slideUids) {
       return kept.length === s.children.length ? s : { ...s, children: kept };
     })
     .filter((s) => s.css_class !== "quellen");
+  _assignCrumbs(slides);
   // Auto-Quellen-Folie am Deck-Ende (analog options.bibliography im Skript):
   // nur die tatsächlich zitierten Quellen, in kursweiter Nummernreihenfolge;
   // die Einträge rendert @bibentry: im Design des Skript-Quellenverzeichnisses.
@@ -309,6 +348,7 @@ function slideSignature(slide, h) {
     slide.transition || "",
     slide.css_class || "",
     slide.notes || "",
+    (slide.crumbs || []).join("\u0001"),
     slide.background ? slide.background.src + "|" + slide.background.alt + "|" + slide.background.zoom : "",
   ];
   if (slide.children && slide.children.length) {
@@ -409,6 +449,7 @@ async function renderSlideInto(slide, container, slidePos) {
     const first = mp && mp.children[0];
     if (mp && first) {
       const isHeading = /^H[1-6]$/.test(first.tagName);
+      if (isHeading && slide.crumbs) first.prepend(_crumbsEl(slide.crumbs));
       if (isHeading && mp.children.length > 1) {
         const body = document.createElement("div");
         body.className = "aicampus-slide-body";

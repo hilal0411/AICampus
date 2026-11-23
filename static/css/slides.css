@@ -524,6 +524,36 @@ html.print-pdf .reveal.slides-logo-bottom-left .slides .pdf-page > section::befo
   color: var(--slides-text, #1f2937) !important;
 }
 
+/* Übertitel (parseSlides/_assignCrumbs, _crumbsEl): klein über dem Titel von
+   Unterkapitel-Folien, mit schmalem Akzent-Balken links (nicht im Center-Layout). */
+:is(.reveal .slides, .slides-canvas) .markdown-preview .aicampus-crumbs {
+  display: block;
+  font-size: 0.5em;
+  font-weight: 500;
+  line-height: 1.3;
+  margin-bottom: 0.2em;
+  color: var(--slides-text, #1f2937);
+  opacity: 0.8;
+}
+:is(.reveal .slides, .slides-canvas) .markdown-preview h3 > .aicampus-crumbs,
+:is(.reveal .slides, .slides-canvas) .markdown-preview h4 > .aicampus-crumbs,
+:is(.reveal .slides, .slides-canvas) .markdown-preview h5 > .aicampus-crumbs,
+:is(.reveal .slides, .slides-canvas) .markdown-preview h6 > .aicampus-crumbs {
+  font-size: 0.6em;
+}
+:is(.reveal .slides, .slides-canvas) .aicampus-crumbs svg {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin: 0 0.1em;
+  vertical-align: -0.15em;
+  opacity: 0.7;
+}
+:is(.reveal .slides > section:not(.layout-center), .reveal .slides section.slides-stack > section:not(.layout-center), .slides-canvas:not(.layout-center), html.print-pdf .reveal .slides .pdf-page > section:not(.layout-center)) .markdown-preview > :is(h2, h3, h4, h5, h6):has(> .aicampus-crumbs) {
+  border-left: 0.07em solid var(--slides-accent, #2563eb);
+  padding-left: 0.45em;
+}
+
 /* h5/h6: dezent (Titelunterschriften wie „Autor — Datum"); je tiefer
    das Heading, desto blasser (h5 → 0.6, h6 → 0.45). */
 :is(.reveal .slides, .slides-canvas) .markdown-preview h5,
