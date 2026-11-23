@@ -25,6 +25,8 @@
  *                                                            → "Tab. N: Caption" unter der Tabelle
  *                                                              (Anker tab:label); {zoom=X} (führender Punkt
  *                                                            optional) = Schriftgröße ×X (Slides UND Skript)
+ * Kurztitel (Slides): # Langer Titel {short: Kurz}  → Übertitel auf Folgefolien zeigen „Kurz“;
+ *                    der Zusatz wird in der Überschrift nicht angezeigt (steht vor einem evtl. {#sec:label})
  * Nummerierte Section: ## Titel {#sec:label}      → "K.N[.M]" vor der Überschrift (h2–h6,
  *                                                            kapitellokal; Kapitelnummer aus dem refmap);
  *                                                            Anker sec:label bzw. sec:{sectionId}-{num}
@@ -2150,6 +2152,12 @@ async function renderMarkdown(text, targetElement, options = {}) {
   {
     const frag = document.createElement('div');
     frag.innerHTML = html;
+    // {short: Kurztitel} (Slides: Kurzform für die Übertitel, s. slides.js) wird
+    // nicht angezeigt; steht am Zeilenende, ggf. vor {#sec:label}.
+    frag.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
+      const sm = /\s*\{short:[\s\S]*?\}(?=\s*(?:\{#sec:[\p{L}0-9_-]+\})?\s*$)/u.exec(h.innerHTML);
+      if (sm) h.innerHTML = h.innerHTML.slice(0, sm.index) + h.innerHTML.slice(sm.index + sm[0].length);
+    });
     let n2 = 0;
     let n3 = 0;
     let n4 = 0;

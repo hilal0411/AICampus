@@ -254,10 +254,25 @@ function _assignCrumbs(slides) {
     const level = m[1].length;
     const crumbs = titles.slice(1, level).filter(Boolean);
     if (crumbs.length) slide.crumbs = crumbs;
-    titles[level] = m[2]
-      .replace(/\s*\{[^}]*\}\s*$/, "") // Attribut-/Label-Suffix {#…}
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // Links → Text
-      .replace(/[*_`]/g, "")
+    // Kurztitel: „# Langer Titel {short: Kurz}“ → Folgefolien zeigen „Kurz“.
+    let text = m[2].replace(/\s*\{#sec:[^}]*\}\s*$/, "");
+    const sm = text.match(/\s*\{short:\s*(.+?)\}\s*$/);
+    if (sm) text = sm[1];
+    // Formeln ($…$) unangetastet lassen (sonst gehen _ und * verloren).
+    titles[level] = text
+      .replace(/\s*\{[^}]*\}\s*$/, "") // übriger Attribut-/Label-Suffix {#…}
+      .split(/(\$[^$]+\$)/)
+      .map((part, k) =>
+        k % 2
+          ? part
+          : part
+              .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // Links → Text
+              .replace(/<br\s*\/?>/gi, " ")
+              .replace(/<[^>]*>/g, "") // übrige HTML-Tags
+              .replace(/[*_`]/g, "")
+      )
+      .join("")
+      .replace(/\s+/g, " ")
       .trim();
     titles.length = level + 1; // tiefere Ebenen verwerfen
   };
@@ -273,7 +288,15 @@ function _crumbsEl(crumbs) {
   el.className = "aicampus-crumbs";
   crumbs.forEach((t, i) => {
     if (i) el.insertAdjacentHTML("beforeend", _CRUMB_CHEVRON);
-    el.appendChild(document.createElement("span")).textContent = t;
+    const span = el.appendChild(document.createElement("span"));
+    // Inline-Formeln ($…$) rendern, Rest als Text.
+    t.split(/(\$[^$]+\$)/).forEach((part) => {
+      if (/^\$[^$]+\$$/.test(part) && typeof renderLatexInline === "function") {
+        span.insertAdjacentHTML("beforeend", renderLatexInline(part.slice(1, -1)));
+      } else {
+        span.append(part);
+      }
+    });
   });
   return el;
 }
