@@ -167,6 +167,25 @@ async def import_items(
     return {"imported": n, "skipped": skipped}
 
 
+@router.post("/courses/{course_id}/import-from-submissions")
+async def import_from_submissions(
+    course_id: int,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Textaufgaben + Abgaben dieses Kurses als Studien-Antworten übernehmen
+    (letzte Abgabe je Studierendem und Aufgabe; Duplikate werden übersprungen)."""
+    _require_prof(user, course_id, session)
+    rows, stats = bgs.rows_from_course_submissions(session, course_id)
+    if not rows:
+        raise HTTPException(400, "In diesem Kurs gibt es keine Textaufgaben mit Abgaben.")
+    try:
+        n, skipped = bgs.import_items(session, course_id, rows)
+    except bgs.ImportError_ as e:
+        raise HTTPException(400, str(e))
+    return {"imported": n, "skipped": skipped, **stats}
+
+
 @router.delete("/courses/{course_id}/items")
 async def delete_items(
     course_id: int,

@@ -27,6 +27,14 @@
             Antworten importieren
           </button>
         </form>
+        <button type="button" id="import-subs"
+                class="px-3 py-1.5 rounded-lg border border-blue-600 text-blue-700 text-sm font-medium hover:bg-blue-50">
+          📥 Aus Kursabgaben übernehmen
+        </button>
+        <p class="text-xs text-gray-500">
+          Übernimmt alle Textaufgaben dieses Kurses mit Musterlösung und die jeweils letzte Abgabe
+          jedes Studierenden. Echte Abgaben nur mit lokalen Modellen bewerten lassen.
+        </p>
         <p class="text-xs text-gray-500">
           CSV (Komma oder Semikolon) oder JSON mit den Spalten
           <code>task_key, task_title, task_description, model_solution, max_points, answer</code>,
@@ -315,6 +323,16 @@
     const data = await res.json();
     if (!res.ok) { showToast(data.detail || "Import fehlgeschlagen.", "error"); return; }
     showToast(`${data.imported} Antworten importiert` + (data.skipped ? `, ${data.skipped} schon vorhanden (übersprungen).` : "."), "success");
+    loadSummary(); load();
+  });
+  $("import-subs").addEventListener("click", async () => {
+    const res = await fetch(`${api}/import-from-submissions`, { method: "POST", credentials: "same-origin" });
+    const data = await res.json();
+    if (!res.ok) { showToast(data.detail || "Übernehmen fehlgeschlagen.", "error"); return; }
+    let msg = `${data.imported} Abgaben aus ${data.tasks} Aufgaben übernommen`;
+    if (data.skipped) msg += `, ${data.skipped} schon vorhanden`;
+    if (data.without_solution) msg += ` · ${data.without_solution} Aufgabe(n) ohne Musterlösung`;
+    showToast(msg + ".", data.without_solution ? "warning" : "success");
     loadSummary(); load();
   });
   loadSummary();

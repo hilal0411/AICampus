@@ -45,6 +45,27 @@ uvicorn main:app --reload         # → http://localhost:8000, Login admin/admin
    komplett zurück.
 6. **Exportieren:** *Alle Bewertungen als CSV exportieren* (PROF/Admin).
 
+## Studie aus einer AICampus-Datenbank (echte Aufgaben)
+
+Statt einer CSV können die Antworten direkt aus den Abgaben eines Kurses kommen,
+z. B. nach einem *AICampus Import* (Kurs-Einstellungen) oder mit einer Kopie der
+echten Datenbank:
+
+1. Optional synthetische Teststudierende anlegen (Server vorher stoppen):
+   ```bash
+   python scripts/study_seed_submissions.py --course 4 --file docs/numerik-echt-abgaben.json
+   ```
+   Legt Benutzer `test-<kategorie>` an, trägt sie als STUDENT ein und speichert ihre
+   Antworten als normale Abgaben. Fehlerkategorie und beabsichtigte Punkte stehen nur
+   in `study_submission_meta`. `docs/numerik-echt-abgaben.json`: 36 Abgaben zu den
+   6 Textaufgaben der Blätter 02–03 (je 6 Fehlerkategorien).
+2. Im Tab *Blind-Bewertung* → *Studie verwalten* → **📥 Aus Kursabgaben übernehmen**:
+   alle Textaufgaben mit Musterlösung und die letzte Abgabe jedes Studierenden werden
+   zu Studien-Antworten (`task_key = task-<id>`, `source = submission:<id>` bzw. die
+   Herkunft aus den Metadaten). Mehrfaches Klicken erzeugt keine Duplikate.
+
+**Echte Abgaben nur mit lokalen Modellen bewerten lassen**, nie über eine Cloud-API.
+
 ## Import-Format
 
 CSV (Komma oder Semikolon, UTF-8) oder JSON-Liste mit diesen Feldern.

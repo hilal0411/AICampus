@@ -113,6 +113,55 @@ def delete_all(session: Session, course_id: int) -> int:
     return len(ids)
 
 
+def rows_from_course_submissions(session: Session, course_id: int) -> tuple[list[dict], dict]:
+    """Abgaben eines Kurses als Studien-Zeilen (gleiches Format wie der CSV-Import).
+
+    Pro Textaufgabe und Studierendem die letzte Abgabe mit Text. Aufgabe,
+    Musterlösung und Maximalpunkte kommen aus der Aufgabe; Fehlerkategorie und
+    beabsichtigte Punkte nur, falls es für die Abgabe StudySubmissionMeta gibt
+    (synthetische Teststudierende). So lässt sich eine echte AICampus-Datenbank
+    direkt als Studie verwenden. Echte Abgaben nur mit lokalen Modellen bewerten.
+    """
+    from database.models import Submission, StudySubmissionMeta, Task
+    tasks = session.exec(select(Task).where(Task.course_id == course_id)
+                         .where(Task.deleted_at == None)  # noqa: E711
+                         .order_by(Task.display_order, Task.id)).all()
+    tasks = [t for t in tasks if str(getattr(t.task_type, "value", t.task_type)).lower() == "text"]
+    rows: list[dict] = []
+    stats = {"tasks": 0, "without_solution": 0, "submissions": 0}
+    for t in tasks:
+        subs = session.exec(select(Submission).where(Submission.task_id == t.id)
+                            .order_by(Submission.student_id, Submission.attempt_number.desc(),  # type: ignore[union-attr]
+                                      Submission.id.desc())).all()  # type: ignore[union-attr]
+        latest: dict[int, Any] = {}
+        for sub in subs:
+            if sub.student_id not in latest and (sub.solution or "").strip():
+                latest[sub.student_id] = sub
+        if not latest:
+            continue
+        stats["tasks"] += 1
+        if not (t.model_solution or "").strip():
+            stats["without_solution"] += 1
+        metas = {m.submission_id: m for m in session.exec(
+            select(StudySubmissionMeta).where(
+                StudySubmissionMeta.submission_id.in_([s.id for s in latest.values()]))).all()}  # type: ignore[union-attr]
+        for sub in latest.values():
+            meta = metas.get(sub.id)
+            rows.append({
+                "task_key": f"task-{t.id}",
+                "task_title": t.title,
+                "task_description": t.description or "",
+                "model_solution": t.model_solution or "",
+                "max_points": t.max_points,
+                "answer": sub.solution,
+                "intended_points": meta.intended_points if meta else None,
+                "error_type": meta.error_type if meta else None,
+                "source": (meta.source if meta and meta.source else f"submission:{sub.id}"),
+            })
+            stats["submissions"] += 1
+    return rows, stats
+
+
 def rater_order(session: Session, course_id: int, rater_id: int) -> list[int]:
     """Item-IDs in einer pro Tutor:in festen, zufälligen Reihenfolge.
 

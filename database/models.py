@@ -1879,6 +1879,24 @@ class StudyModelRating(SQLModel, table=True):
     created_at: datetime = Field(default_factory=datetime.now)
 
 
+class StudySubmissionMeta(SQLModel, table=True):
+    """Versteckte Studien-Metadaten zu einer (synthetischen) Abgabe.
+
+    Synthetische Teststudierende geben normale Abgaben ab (Tabelle submissions);
+    Fehlerkategorie und beabsichtigte Punktzahl stehen nur hier und werden beim
+    Übernehmen in die Studie (StudyItem) mitkopiert — Tutor:innen und Modelle
+    sehen sie nie. Echte Abgaben haben keinen Eintrag.
+    """
+    __tablename__ = "study_submission_meta"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    submission_id: int = Field(foreign_key="submissions.id", index=True, unique=True)
+    error_type: Optional[str] = Field(default=None, max_length=100)
+    intended_points: Optional[float] = Field(default=None)
+    source: Optional[str] = Field(default=None, max_length=100)
+    created_at: datetime = Field(default_factory=datetime.now)
+
+
 class StudyModelEndpoint(SQLModel, table=True):
     """Ein LLM-Endpoint für die Studie (in der Oberfläche hinzufügen/entfernen).
 

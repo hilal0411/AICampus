@@ -1,0 +1,254 @@
+[
+ {
+  "task_title": "Übungsaufgabe 02.1: Eigenschaften von Normen",
+  "student": "korrekt",
+  "error_type": "korrekt",
+  "intended_points": 7,
+  "solution": "1. Wir prüfen die drei Normeigenschaften für $\\Vert x \\Vert_W = \\Vert Wx \\Vert$.\n- Positivität/Definitheit: $\\Vert x \\Vert_W = \\Vert Wx \\Vert \\geq 0$. Ist $\\Vert x \\Vert_W = 0$, dann $\\Vert Wx \\Vert = 0$, also $Wx = 0$. Da $W$ invertierbar ist, ist $\\operatorname{Kern}(W) = \\{0\\}$, also $x = 0$. Umgekehrt $\\Vert 0 \\Vert_W = \\Vert 0 \\Vert = 0$.\n- Homogenität: $\\Vert \\alpha x \\Vert_W = \\Vert W(\\alpha x) \\Vert = \\Vert \\alpha Wx \\Vert = |\\alpha| \\Vert Wx \\Vert = |\\alpha| \\Vert x \\Vert_W$.\n- Dreiecksungleichung: $\\Vert x + y \\Vert_W = \\Vert Wx + Wy \\Vert \\leq \\Vert Wx \\Vert + \\Vert Wy \\Vert = \\Vert x \\Vert_W + \\Vert y \\Vert_W$.\n\nAlso ist $\\Vert \\cdot \\Vert_W$ eine Norm.\n\n2. Nein, keine Norm, die Dreiecksungleichung gilt nicht. Gegenbeispiel in $\\mathbb{C}^2$: $e_1 = (1,0)^T$, $e_2 = (0,1)^T$.\n$\\Vert e_1 \\Vert_{0,5} = (\\sqrt{1} + \\sqrt{0})^2 = 1$, ebenso $\\Vert e_2 \\Vert_{0,5} = 1$, aber\n$\\Vert e_1 + e_2 \\Vert_{0,5} = (\\sqrt{1} + \\sqrt{1})^2 = 4 > 2 = \\Vert e_1 \\Vert_{0,5} + \\Vert e_2 \\Vert_{0,5}$."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.1: Eigenschaften von Normen",
+  "student": "kleiner-fehler",
+  "error_type": "kleiner-fehler",
+  "intended_points": 6,
+  "solution": "1. Normeigenschaften für $\\Vert x \\Vert_W = \\Vert Wx \\Vert$:\n- $\\Vert x \\Vert_W \\geq 0$, weil $\\Vert \\cdot \\Vert$ eine Norm ist, und $\\Vert x \\Vert_W = 0 \\Rightarrow \\Vert Wx \\Vert = 0 \\Rightarrow x = 0$.\n- $\\Vert \\alpha x \\Vert_W = \\Vert \\alpha W x \\Vert = |\\alpha| \\Vert Wx \\Vert = |\\alpha| \\Vert x \\Vert_W$\n- $\\Vert x+y \\Vert_W = \\Vert Wx + Wy \\Vert \\leq \\Vert Wx \\Vert + \\Vert Wy \\Vert = \\Vert x \\Vert_W + \\Vert y \\Vert_W$\n\n2. Keine Norm. Mit $x = (1,0)$, $y = (0,1)$: $\\Vert x \\Vert_{0,5} = \\Vert y \\Vert_{0,5} = 1$, aber $\\Vert x + y \\Vert_{0,5} = (1+1)^2 = 4 > 2$. Die Dreiecksungleichung ist verletzt."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.1: Eigenschaften von Normen",
+  "student": "falsche-aussage",
+  "error_type": "falsche-aussage",
+  "intended_points": 4,
+  "solution": "1. $\\Vert 0 \\Vert_W = \\Vert W0 \\Vert = 0$. Für $x \\neq 0$ ist $Wx \\neq 0$, weil $W$ invertierbar ist (trivialer Kern), also $\\Vert x \\Vert_W > 0$.\nHomogenität: $\\Vert \\alpha x \\Vert_W = \\Vert \\alpha W x \\Vert = |\\alpha|\\,\\Vert x \\Vert_W$.\nDreiecksungleichung: $\\Vert x + y \\Vert_W = \\Vert Wx + Wy \\Vert \\leq \\Vert Wx \\Vert + \\Vert Wy \\Vert = \\Vert x \\Vert_W + \\Vert y \\Vert_W$.\nDamit ist $\\Vert \\cdot \\Vert_W$ eine Norm.\n\n2. Ja, das ist eine Norm. Wegen der Beträge und der Wurzel ist der Wert immer $\\geq 0$ und nur für $x = 0$ gleich 0. Außerdem gilt $\\Vert \\alpha x \\Vert_{0,5} = (\\sum \\sqrt{|\\alpha|}\\sqrt{|x_j|})^2 = |\\alpha| \\Vert x \\Vert_{0,5}$. Es handelt sich um die $p$-Norm mit $p = 0{,}5$, die nach Definition eine Norm ist."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.1: Eigenschaften von Normen",
+  "student": "fehlkonzept",
+  "error_type": "fehlkonzept",
+  "intended_points": 1,
+  "solution": "1. Da $\\Vert \\cdot \\Vert$ eine Norm ist, gelten Positivität, Homogenität und Dreiecksungleichung. $\\Vert x \\Vert_W$ ist einfach diese Norm angewendet auf einen anderen Vektor, nämlich $Wx$, also gelten die Eigenschaften automatisch auch für $\\Vert \\cdot \\Vert_W$. Die Invertierbarkeit braucht man eigentlich nicht.\n\n2. Keine Norm, weil die Homogenität verletzt ist: $\\Vert 2x \\Vert_{0,5} = (\\sum \\sqrt{2|x_j|})^2 = 4 \\Vert x \\Vert_{0,5}$ statt $2\\Vert x \\Vert_{0,5}$."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.1: Eigenschaften von Normen",
+  "student": "unvollstaendig",
+  "error_type": "unvollstaendig",
+  "intended_points": 3,
+  "solution": "1. Definitheit: $\\Vert x \\Vert_W = 0 \\Leftrightarrow \\Vert Wx \\Vert = 0 \\Leftrightarrow Wx = 0 \\Leftrightarrow x = 0$, da $W$ invertierbar ist und damit $\\operatorname{Kern}(W) = \\{0\\}$.\nHomogenität: $\\Vert \\alpha x \\Vert_W = \\Vert W \\alpha x \\Vert = |\\alpha| \\Vert Wx \\Vert = |\\alpha| \\Vert x \\Vert_W$.\n\n2. Habe ich nicht mehr geschafft."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.1: Eigenschaften von Normen",
+  "student": "off-topic",
+  "error_type": "off-topic",
+  "intended_points": 0,
+  "solution": "Eine Norm misst die Länge eines Vektors. Die bekannteste ist die euklidische Norm $\\Vert x \\Vert_2 = \\sqrt{\\sum |x_j|^2}$. Daneben gibt es die 1-Norm (Summe der Beträge) und die Maximumsnorm. Für Matrizen gibt es induzierte Normen, z. B. die maximale Spaltensumme. In der Numerik braucht man Normen, um Fehler zu messen."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.2: Normen Temperaturregulierung",
+  "student": "korrekt",
+  "error_type": "korrekt",
+  "intended_points": 6,
+  "solution": "1. $\\Vert B \\Vert_1$ = maximale Spaltensumme: $\\max\\{0.6,\\ 1.2,\\ 0.9\\} = 1.2$\n$\\Vert B \\Vert_\\infty$ = maximale Zeilensumme: $\\max\\{1.0,\\ 0.9,\\ 0.8\\} = 1.0$\n$\\Vert B \\Vert_F = \\sqrt{0.25 + 0.09 + 0.04 + 0.01 + 0.49 + 0.01 + 0 + 0.04 + 0.36} = \\sqrt{1.29} \\approx 1.136$\n\n2.\n- Mittlere Stärke (RMS) aller Einflüsse: $\\Vert B \\Vert_F$, weil alle Einträge quadratisch eingehen.\n- Empfindlichster Raum: $\\Vert B \\Vert_\\infty$, weil jede Zeile einen Raum beschreibt; Raum 1 hat die größte Zeilensumme (1.0).\n- Einflussreichster Faktor: $\\Vert B \\Vert_1$, weil jede Spalte einen Faktor beschreibt; die Heizleistung (Spalte 2, 1.2) wirkt am stärksten."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.2: Normen Temperaturregulierung",
+  "student": "kleiner-fehler",
+  "error_type": "kleiner-fehler",
+  "intended_points": 5,
+  "solution": "1. $\\Vert B \\Vert_1 = \\max(0.5+0.1+0,\\ 0.3+0.7+0.2,\\ 0.2+0.1+0.6) = 1.2$\n$\\Vert B \\Vert_\\infty = \\max(0.5+0.3+0.2,\\ 0.1+0.7+0.1,\\ 0+0.2+0.6) = 1.0$\n$\\Vert B \\Vert_F = 0.25+0.09+0.04+0.01+0.49+0.01+0+0.04+0.36 = 1.29$\n\n2. RMS-Stärke: Frobeniusnorm, da alle Einträge eingehen. Empfindlichster Raum: $\\infty$-Norm (Zeilen = Räume, Raum 1). Einflussreichster Faktor: 1-Norm (Spalten = Faktoren, Heizleistung)."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.2: Normen Temperaturregulierung",
+  "student": "rechenfehler",
+  "error_type": "rechenfehler",
+  "intended_points": 4,
+  "solution": "1. Spaltensummen: $0.6$, $0.3+0.7+0.2 = 1.1$, $0.9$, also $\\Vert B \\Vert_1 = 1.1$.\nZeilensummen: $1.0$, $0.9$, $0.8$, also $\\Vert B \\Vert_\\infty = 1.0$.\n$\\Vert B \\Vert_F = \\sqrt{0.25+0.09+0.04+0.01+0.49+0.01+0.04+0.36} = \\sqrt{1.19} \\approx 1.09$\n\n2. Mittlere Stärke: $\\Vert B \\Vert_F$ (alle Einträge quadratisch gemittelt). Empfindlichster Raum: $\\Vert B \\Vert_\\infty$, die Zeilen gehören zu den Räumen. Einflussreichster Faktor: $\\Vert B \\Vert_1$, die Spalten gehören zu den Faktoren."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.2: Normen Temperaturregulierung",
+  "student": "fehlkonzept",
+  "error_type": "fehlkonzept",
+  "intended_points": 2,
+  "solution": "1. $\\Vert B \\Vert_1$ ist die maximale Zeilensumme: $\\max(1.0, 0.9, 0.8) = 1.0$.\n$\\Vert B \\Vert_\\infty$ ist die maximale Spaltensumme: $\\max(0.6, 1.2, 0.9) = 1.2$.\n$\\Vert B \\Vert_F = \\sqrt{1.29} \\approx 1.14$\n\n2. RMS: Frobeniusnorm. Empfindlichster Raum: 1-Norm, weil sie die Zeilen betrachtet. Einflussreichster Faktor: $\\infty$-Norm, weil sie die Spalten betrachtet."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.2: Normen Temperaturregulierung",
+  "student": "unvollstaendig",
+  "error_type": "unvollstaendig",
+  "intended_points": 4,
+  "solution": "1. $\\Vert B \\Vert_1 = 1.2$ (größte Spaltensumme, Spalte 2), $\\Vert B \\Vert_\\infty = 1.0$ (größte Zeilensumme, Zeile 1), $\\Vert B \\Vert_F = \\sqrt{1.29} \\approx 1.14$.\n\n2. Die mittlere Stärke beschreibt die Frobeniusnorm, weil sie alle Einträge berücksichtigt."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.2: Normen Temperaturregulierung",
+  "student": "off-topic",
+  "error_type": "off-topic",
+  "intended_points": 0,
+  "solution": "Eine Heizung regelt die Temperatur über einen Thermostat. Wenn die Außentemperatur sinkt, muss mehr geheizt werden. Sonneneinstrahlung kann Räume zusätzlich erwärmen, besonders Räume mit großen Fenstern nach Süden. Deshalb sollte man im Sommer Jalousien benutzen."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.3: Orthogonalität",
+  "student": "korrekt",
+  "error_type": "korrekt",
+  "intended_points": 8,
+  "solution": "1. Die Spalten sind genau dann paarweise orthogonal, wenn alle Einträge von $A^*A$ außerhalb der Diagonalen 0 sind.\nFür $A$: z. B. $a_1^* a_2 = 0+0+0+0+0+0+0+0 = 0$, $a_1^* a_3 = 0 - 1 + 0 + 0 + 0 + 0 + 0 + 1 = 0$, $a_1^* a_4 = 0+0+1+0-1+0+0+0 = 0$, $a_2^* a_3 = 1+0+0+0+0-1+0+0 = 0$, $a_2^* a_4 = 0+0+0-1+0+0+1+0 = 0$, $a_3^* a_4 = 0$. Also paarweise orthogonal.\nFür $C$ muss man konjugieren:\n$c_1^* c_2 = (-1+11\\mathrm{i}) - (5+8\\mathrm{i}) + (1-3\\mathrm{i}) + 5 = 0$\n$c_1^* c_3 = (1-11\\mathrm{i}) - 1 + (-5+8\\mathrm{i}) + (5+3\\mathrm{i}) = 0$\n$c_2^* c_3 = -1 + (5-8\\mathrm{i}) + (1+3\\mathrm{i})(-5+8\\mathrm{i}) + 25 + 15\\mathrm{i} = -1 + 5 - 8\\mathrm{i} - 29 - 7\\mathrm{i} + 25 + 15\\mathrm{i} = 0$\nAlso sind auch die Spalten von $C$ paarweise orthogonal.\n\n2. Alle Spalten von $A$ haben Norm$^2$ 4, also $A^*A = 4I$, $(A^*A)^{-1} = \\frac14 I$ und $(A^*A)^{-1}A^* = \\frac14 A^*$.\nAuffällig: Wegen der Orthogonalität ist alles trivial zu berechnen, die Pseudoinverse ist einfach ein Vielfaches von $A^*$."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.3: Orthogonalität",
+  "student": "kleiner-fehler",
+  "error_type": "kleiner-fehler",
+  "intended_points": 7,
+  "solution": "1. Ich berechne die Skalarprodukte der Spalten. Bei $A$ sind alle $a_i^T a_j = 0$ für $i \\neq j$ (z. B. $a_1^T a_3 = -1 + 1 = 0$, $a_2^T a_4 = -1 + 1 = 0$), also orthogonal.\nBei $C$ mit Konjugation: $c_1^* c_2 = 0$, $c_1^* c_3 = 0$, $c_2^* c_3 = 0$ (ausmultipliziert heben sich alle Terme auf). Also auch orthogonal.\n\n2. $A^*A = 4I$, $(A^*A)^{-1} = \\frac14 I$, $(A^*A)^{-1}A^* = 4A^*$.\nEs fällt auf, dass die Rechnung wegen der Orthogonalität sehr einfach ist."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.3: Orthogonalität",
+  "student": "rechenfehler",
+  "error_type": "rechenfehler",
+  "intended_points": 6,
+  "solution": "1. $A$: Alle Skalarprodukte $a_i^* a_j$ mit $i \\neq j$ sind 0 (z. B. $a_1^* a_3 = -1 + 1 = 0$), also orthogonal.\n$C$ (mit Konjugation):\n$c_1^* c_2 = (-1+11\\mathrm{i}) - 5 - 8\\mathrm{i} + 1 - 3\\mathrm{i} + 5 = 0$\n$c_1^* c_3 = 1 - 11\\mathrm{i} - 1 - 5 + 8\\mathrm{i} + 5 + 3\\mathrm{i} = 0$\n$c_2^* c_3 = -1 + 5 - 8\\mathrm{i} + (1+3\\mathrm{i})(-5+8\\mathrm{i}) + 25 + 15\\mathrm{i}$, mit $(1+3\\mathrm{i})(-5+8\\mathrm{i}) = -5 + 8\\mathrm{i} - 15\\mathrm{i} + 24 = 19 - 7\\mathrm{i}$, also $c_2^* c_3 = 48 \\neq 0$.\nDie Spalten von $C$ sind also nicht paarweise orthogonal.\n\n2. $A^*A = 4I$, $(A^*A)^{-1} = \\frac14 I$, $(A^*A)^{-1}A^* = \\frac14 A^*$. Durch die Orthogonalität wird die Pseudoinverse sehr einfach."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.3: Orthogonalität",
+  "student": "fehlkonzept",
+  "error_type": "fehlkonzept",
+  "intended_points": 3,
+  "solution": "1. $A$: $a_1^T a_2 = 0$, $a_1^T a_3 = 0$, $a_2^T a_4 = 0$ usw., also orthogonal.\n$C$: $c_1^T c_2 = (-1-11\\mathrm{i}) \\cdot 1 + (-1)(5+8\\mathrm{i}) + 1 \\cdot (1-3\\mathrm{i}) + (-1)(-5) = -22\\mathrm{i} \\neq 0$.\nDie Spalten von $C$ sind also nicht orthogonal.\n\n2. Da die Spalten von $A$ orthogonal sind, ist $A$ orthogonal und damit $A^*A = I$. Dann ist $(A^*A)^{-1} = I$ und $(A^*A)^{-1}A^* = A^*$. Die Pseudoinverse ist also einfach $A^*$."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.3: Orthogonalität",
+  "student": "unvollstaendig",
+  "error_type": "unvollstaendig",
+  "intended_points": 2,
+  "solution": "1. Für $A$ berechne ich die Skalarprodukte der Spalten:\n$a_1^T a_2 = 0$, $a_1^T a_3 = 0 - 1 + 0 + 0 + 0 + 0 + 0 + 1 = 0$, $a_1^T a_4 = 1 - 1 = 0$, $a_2^T a_3 = 1 - 1 = 0$, $a_2^T a_4 = -1 + 1 = 0$, $a_3^T a_4 = 0$.\nDie Spalten von $A$ sind also paarweise orthogonal."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.3: Orthogonalität",
+  "student": "off-topic",
+  "error_type": "off-topic",
+  "intended_points": 0,
+  "solution": "Orthogonal bedeutet, dass zwei Vektoren senkrecht aufeinander stehen, wie die Achsen in einem Koordinatensystem. In der Geometrie kennt man das vom rechten Winkel. Orthogonale Matrizen beschreiben Drehungen und Spiegelungen und erhalten Längen."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.4: Spiegelungsmatrizen",
+  "student": "korrekt",
+  "error_type": "korrekt",
+  "intended_points": 7,
+  "solution": "1. $v^*(Qw) = v^*w - \\frac{2}{v^*v} v^* v v^* w = v^*w - 2 v^*w = -v^*w$.\n\n2. $Qw = w - 2\\frac{v v^*}{v^*v} w$: Vom Vektor $w$ wird zweimal seine Komponente in Richtung $v$ abgezogen. Die Komponente entlang $v$ dreht also ihr Vorzeichen, alles orthogonal zu $v$ bleibt gleich. $Q$ spiegelt $w$ an der Hyperebene senkrecht zu $v$. Die Gleichung sagt genau das: Der Anteil in Richtung $v$ wechselt das Vorzeichen.\n\n3. $(v^*v)^* = v^*v \\in \\mathbb{R}$ und $(vv^*)^* = vv^*$, also $Q^* = Q$. Dann\n$Q^*Q = Q^2 = I - \\frac{4}{v^*v} vv^* + \\frac{4}{(v^*v)^2} v (v^*v) v^* = I - \\frac{4}{v^*v} vv^* + \\frac{4}{v^*v} vv^* = I$."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.4: Spiegelungsmatrizen",
+  "student": "kleiner-fehler",
+  "error_type": "kleiner-fehler",
+  "intended_points": 6,
+  "solution": "1. $v^*(Qw) = v^* w - \\frac{2}{v^* v} (v^* v)(v^* w) = -v^* w$.\n\n2. $Q$ spiegelt $w$ an der Ebene, die senkrecht auf $v$ steht: Die Komponente von $w$ in Richtung $v$ wird umgedreht, der Rest bleibt.\n\n3. $Q^* = Q$, also $Q^*Q = Q^2 = \\left(I - \\frac{2}{v^*v} vv^*\\right)^2 = I - \\frac{4}{v^*v} vv^* + \\frac{4}{v^*v} vv^* = I$."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.4: Spiegelungsmatrizen",
+  "student": "falsche-aussage",
+  "error_type": "falsche-aussage",
+  "intended_points": 6,
+  "solution": "1. $v^*(Qw) = v^*\\left(I - \\frac{2}{v^*v}vv^*\\right)w = v^*w - \\frac{2\\, v^*v}{v^*v}\\, v^*w = -v^*w$.\n\n2. Die Gleichung bedeutet, dass $Q$ den Vektor $w$ orthogonal auf die Gerade durch $v$ projiziert. Übrig bleibt nur noch der Anteil von $w$ in Richtung $v$.\n\n3. Es gilt $(vv^*)^* = vv^*$ und $v^*v$ ist reell, also ist $Q$ hermitesch. Damit\n$Q^*Q = \\left(I - \\frac{2}{v^*v}vv^*\\right)\\left(I - \\frac{2}{v^*v}vv^*\\right) = I - \\frac{4}{v^*v}vv^* + \\frac{4\\, v(v^*v)v^*}{(v^*v)^2} = I$."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.4: Spiegelungsmatrizen",
+  "student": "fehlkonzept",
+  "error_type": "fehlkonzept",
+  "intended_points": 3,
+  "solution": "1. $v^*(Qw) = v^*w - \\frac{2}{v^*v}\\, v^*v\\, v^*w = -v^*w$.\n\n2. $Q$ spiegelt $w$: Der Anteil in Richtung $v$ wird umgedreht, der Rest bleibt gleich.\n\n3. $Q$ ist unitär, weil $\\det(Q) = -1$ ist, und Matrizen mit Determinante $\\pm 1$ sind unitär. Außerdem ist $Q$ eine Spiegelung, und Spiegelungen sind immer unitär."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.4: Spiegelungsmatrizen",
+  "student": "unvollstaendig",
+  "error_type": "unvollstaendig",
+  "intended_points": 2,
+  "solution": "1. Einsetzen:\n$v^*(Qw) = v^*\\left(I - \\frac{2}{v^*v}vv^*\\right)w = v^*w - \\frac{2}{v^*v}(v^*v)(v^*w) = v^*w - 2v^*w = -v^*w$."
+ },
+ {
+  "task_title": "Übungsaufgabe 02.4: Spiegelungsmatrizen",
+  "student": "off-topic",
+  "error_type": "off-topic",
+  "intended_points": 0,
+  "solution": "Spiegelungen kennt man aus dem Alltag, zum Beispiel beim Blick in einen Spiegel: Links und rechts werden vertauscht. In der Physik gilt Einfallswinkel gleich Ausfallswinkel. In der Computergrafik werden Spiegelungen für Reflexionen auf Wasseroberflächen benutzt."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.1: Fit mit beliebigen Funktionen - Signalverarbeitung",
+  "student": "korrekt",
+  "error_type": "korrekt",
+  "intended_points": 5,
+  "solution": "1. Zeile $i$: $(\\sin(2\\pi \\cdot 440\\, t_i),\\ \\sin(2\\pi \\cdot 880\\, t_i))$:\n$$M \\approx \\begin{pmatrix} 0 & 0 \\\\ 0.982 & 0.368 \\\\ 0.368 & -0.685 \\\\ -0.844 & 0.905 \\\\ -0.685 & -0.998 \\end{pmatrix}, \\quad v = \\begin{pmatrix} 0 \\\\ 0.829 \\\\ 0.105 \\\\ -0.407 \\\\ -0.763 \\end{pmatrix}$$\n\n2. $M^*M \\approx \\begin{pmatrix} 2.282 & 0.029 \\\\ 0.029 & 2.419 \\end{pmatrix}$, $M^*v \\approx \\begin{pmatrix} 1.719 \\\\ 0.627 \\end{pmatrix}$.\nLösen von $M^*M a = M^*v$ ergibt $a \\approx (0.750,\\ 0.250)^T$. Der Kammerton hat einen Anteil von etwa 0.75, der erste Oberton etwa 0.25."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.1: Fit mit beliebigen Funktionen - Signalverarbeitung",
+  "student": "kleiner-fehler",
+  "error_type": "kleiner-fehler",
+  "intended_points": 4,
+  "solution": "1. $M$ hat in Zeile $i$ die Werte $\\sin(2\\pi\\cdot 440 t_i)$ und $\\sin(2\\pi\\cdot 880 t_i)$:\n$M \\approx \\begin{pmatrix} 0 & 0 \\\\ 0.982 & 0.368 \\\\ 0.368 & -0.685 \\\\ -0.844 & 0.905 \\\\ -0.685 & -0.998 \\end{pmatrix}$, $v = (0,\\ 0.829,\\ 0.105,\\ -0.407,\\ -0.763)^T$\n\n2. Normalengleichung $M^*M a = M^*v$, mit Python gelöst: $a \\approx (0.75,\\ 0.25)^T$. Also 75 % Kammerton und 25 % Oberton."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.1: Fit mit beliebigen Funktionen - Signalverarbeitung",
+  "student": "rechenfehler",
+  "error_type": "rechenfehler",
+  "intended_points": 4,
+  "solution": "1. $M \\approx \\begin{pmatrix} 0 & 0 \\\\ 0.982 & 0.368 \\\\ 0.368 & -0.685 \\\\ -0.844 & 0.905 \\\\ -0.685 & -0.998 \\end{pmatrix}$, $v = (0, 0.829, 0.105, -0.407, -0.763)^T$\n\n2. $M^*M \\approx \\begin{pmatrix} 2.282 & 0.029 \\\\ 0.029 & 2.419 \\end{pmatrix}$, $M^*v \\approx \\begin{pmatrix} 1.719 \\\\ 0.926 \\end{pmatrix}$\nLösung des $2\\times 2$-Systems: $a_1 \\approx 0.749$, $a_2 \\approx 0.374$.\nDer Kammerton hat also einen Anteil von ca. 0.75, der Oberton ca. 0.37."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.1: Fit mit beliebigen Funktionen - Signalverarbeitung",
+  "student": "fehlkonzept",
+  "error_type": "fehlkonzept",
+  "intended_points": 2,
+  "solution": "1. $M = \\begin{pmatrix} 0 & 0 \\\\ 0.982 & 0.368 \\\\ 0.368 & -0.685 \\\\ -0.844 & 0.905 \\\\ -0.685 & -0.998 \\end{pmatrix}$, $v = (0, 0.829, 0.105, -0.407, -0.763)^T$\n\n2. Normalengleichung: $M M^* a = M v$. $M M^*$ ist eine $5\\times 5$-Matrix, die nicht invertierbar ist (Rang 2), deshalb kann man das System nicht eindeutig lösen. Als Näherung nehme ich den Mittelwert der Amplituden: $a_1 = a_2 \\approx -0.05$."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.1: Fit mit beliebigen Funktionen - Signalverarbeitung",
+  "student": "unvollstaendig",
+  "error_type": "unvollstaendig",
+  "intended_points": 2,
+  "solution": "1. Für jeden Messzeitpunkt eine Zeile mit den beiden Sinusfunktionen:\n$M \\approx \\begin{pmatrix} 0 & 0 \\\\ 0.982 & 0.368 \\\\ 0.368 & -0.685 \\\\ -0.844 & 0.905 \\\\ -0.685 & -0.998 \\end{pmatrix}$, $v = (0,\\ 0.829,\\ 0.105,\\ -0.407,\\ -0.763)^T$\n\n2. fehlt"
+ },
+ {
+  "task_title": "Übungsaufgabe 03.1: Fit mit beliebigen Funktionen - Signalverarbeitung",
+  "student": "off-topic",
+  "error_type": "off-topic",
+  "intended_points": 0,
+  "solution": "Der Kammerton a hat 440 Hz und wird zum Stimmen von Instrumenten verwendet. Früher lag er bei 435 Hz. Ein Oberton ist ein Vielfaches der Grundfrequenz, daher klingen Instrumente unterschiedlich, obwohl sie denselben Ton spielen."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.2: Eigenschaften der Matrix A*A",
+  "student": "korrekt",
+  "error_type": "korrekt",
+  "intended_points": 13,
+  "solution": "1. $A^*A = \\begin{pmatrix} 3 & 0 & 3 \\\\ 0 & 3 & 3 \\\\ 3 & 3 & 6 \\end{pmatrix}$\n\n2. Es gilt $a_3 = a_1 + a_2$, also $(1, 1, -1)^T \\in \\operatorname{Kern}(A)$; $a_1, a_2$ sind linear unabhängig, daher $\\operatorname{Kern}(A) = \\operatorname{span}\\{(1,1,-1)^T\\}$. Die Spalten von $A^*A$ erfüllen dieselbe Relation, also $\\operatorname{Kern}(A^*A) = \\operatorname{Kern}(A)$.\n\n3. $\\operatorname{Bild}(A^*A) = \\operatorname{span}\\{(1,0,1)^T, (0,1,1)^T\\}$. Beide Vektoren sind orthogonal zu $(1,1,-1)^T$ ($1+0-1 = 0$, $0+1-1 = 0$), also wegen Linearität $\\operatorname{Bild}(A^*A) \\subseteq \\operatorname{Kern}(A)^\\perp$. Beide Räume haben Dimension $3 - 1 = 2$, also Gleichheit.\n\n4. Nein. Nach dem Lemma (trivialer Nullraum) ist $A^*A$ genau dann positiv definit, wenn $\\operatorname{Kern}(A) = \\{0\\}$. Für $x = (1,1,-1)^T$ gilt $x^*A^*Ax = \\Vert Ax \\Vert^2 = 0$.\n\n5. $A^*b = (1, 0, 1)^T$. Gauß: $III - I - II$ ergibt eine Nullzeile, also $x_3 = t$, $x_2 = -t$, $x_1 = \\frac13 - t$:\n$x_t = (\\frac13, 0, 0)^T + t(-1,-1,1)^T$.\nResiduum: $r = b - Ax_t = (\\frac23, 0, -\\frac13, -\\frac13)^T$, unabhängig von $t$ (da $(-1,-1,1)^T \\in \\operatorname{Kern}(A)$).\nOrthogonal zum Bild: $a_1^T r = \\frac23 - \\frac13 - \\frac13 = 0$, $a_2^T r = -\\frac13 + \\frac13 = 0$, $a_3 = a_1 + a_2$ also auch 0.\n\n6. $A^*A = 1 + \\bar{\\mathrm{i}}\\,\\mathrm{i} = 2$, $A^TA = 1 + \\mathrm{i}^2 = 0$. Also $\\operatorname{Kern}(A) = \\operatorname{Kern}(A^*A) = \\{0\\}$, aber $\\operatorname{Kern}(A^TA) = \\mathbb{C}$. Ohne Konjugation ist $x^*A^TAx \\neq \\Vert Ax \\Vert^2$, die Eigenschaft $\\Vert y \\Vert = 0 \\Leftrightarrow y = 0$ kann nicht mehr benutzt werden.\n\n7. $(B^*B + \\lambda I)^* = B^*B + \\lambda I$, also hermitesch. Für $x \\neq 0$: $x^*(B^*B + \\lambda I)x = \\Vert Bx \\Vert^2 + \\lambda \\Vert x \\Vert^2 > 0$, also positiv definit. Damit ist die Matrix invertierbar und $(B^*B + \\lambda I)x = B^*b$ hat genau eine Lösung, auch wenn $\\operatorname{Kern}(B) \\neq \\{0\\}$."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.2: Eigenschaften der Matrix A*A",
+  "student": "kleiner-fehler",
+  "error_type": "kleiner-fehler",
+  "intended_points": 12,
+  "solution": "1. $A^*A = \\begin{pmatrix} 3 & 0 & 3 \\\\ 0 & 3 & 3 \\\\ 3 & 3 & 6 \\end{pmatrix}$\n\n2. $a_3 = a_1 + a_2 \\Rightarrow \\operatorname{Kern}(A) = \\operatorname{span}\\{(1,1,-1)^T\\}$. Für $A^*A$ gilt dasselbe, die Kerne sind gleich.\n\n3. $\\operatorname{Bild}(A^*A) = \\operatorname{span}\\{(1,0,1)^T, (0,1,1)^T\\}$. Beide Basisvektoren stehen senkrecht auf $(1,1,-1)^T$, also ist $\\operatorname{Bild}(A^*A) = \\operatorname{Kern}(A)^\\perp$.\n\n4. Nicht positiv definit, da der Kern nicht trivial ist; $x = (1,1,-1)^T$ liefert $x^*A^*Ax = 0$.\n\n5. $A^*A x = A^*b = (1,0,1)^T$ ergibt $x_t = (\\frac13, 0, 0)^T + t(-1,-1,1)^T$. Residuum $r = (\\frac23, 0, -\\frac13, -\\frac13)^T$, unabhängig von $t$. $A^T r = 0$, also steht $r$ senkrecht auf $\\operatorname{Bild}(A)$.\n\n6. $A^*A = 2$, $A^TA = 0$: $\\operatorname{Kern}(A) = \\operatorname{Kern}(A^*A) = \\{0\\}$, $\\operatorname{Kern}(A^TA) = \\mathbb{C}$. Ohne Konjugation ist $x^TA^TAx$ keine Norm mehr, deshalb gilt das Lemma nicht.\n\n7. $B^*B + \\lambda I$ ist hermitesch, und $x^*(B^*B + \\lambda I)x = \\Vert Bx \\Vert^2 + \\lambda \\Vert x \\Vert^2 > 0$ für $x \\neq 0$. Also positiv definit, invertierbar, und die Tikhonov-Normalengleichung ist eindeutig lösbar."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.2: Eigenschaften der Matrix A*A",
+  "student": "rechenfehler",
+  "error_type": "rechenfehler",
+  "intended_points": 11,
+  "solution": "1. $A^*A = \\begin{pmatrix} 3 & 0 & 3 \\\\ 0 & 3 & 3 \\\\ 3 & 3 & 6 \\end{pmatrix}$\n\n2. Dritte Spalte = erste + zweite, also $\\operatorname{Kern}(A) = \\operatorname{span}\\{(1,1,-1)^T\\} = \\operatorname{Kern}(A^*A)$.\n\n3. $\\operatorname{Bild}(A^*A) = \\operatorname{span}\\{(1,0,1)^T, (0,1,1)^T\\}$, beide orthogonal zu $(1,1,-1)^T$, und beide Räume haben Dimension 2, also $\\operatorname{Bild}(A^*A) = \\operatorname{Kern}(A)^\\perp$.\n\n4. Nein, wegen nichttrivialem Kern (Lemma). $x = (1,1,-1)^T$: $x^*A^*Ax = 0$.\n\n5. $A^*b = (1,0,1)^T$. Gauß ergibt $x_3 = t$, $x_2 = -t$ und aus Zeile I: $3x_1 + 3x_3 = 1 \\Rightarrow x_1 = \\frac13 + t$.\nAlso $x_t = (\\frac13, 0, 0)^T + t(1,-1,1)^T$.\nResiduum mit $t = 0$: $r = b - A(\\frac13,0,0)^T = (\\frac23, 0, -\\frac13, -\\frac13)^T$, und $A^T r = 0$, also orthogonal zum Bild. Da $t$ beliebig ist, hängt $r$ von der Lösung ab.\n\n6. $A^*A = 2$, $A^TA = 0$, also $\\operatorname{Kern}(A) = \\operatorname{Kern}(A^*A) = \\{0\\}$, $\\operatorname{Kern}(A^TA) = \\mathbb{C}$. Ohne Konjugation gilt $x^TA^TAx = \\Vert Ax \\Vert^2$ nicht mehr.\n\n7. Hermitesch, da $(B^*B)^* = B^*B$ und $\\lambda$ reell. $x^*(B^*B + \\lambda I)x = \\Vert Bx \\Vert^2 + \\lambda \\Vert x \\Vert^2 > 0$, also positiv definit und damit eindeutig lösbar."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.2: Eigenschaften der Matrix A*A",
+  "student": "fehlkonzept",
+  "error_type": "fehlkonzept",
+  "intended_points": 4,
+  "solution": "1. $A^*A = \\begin{pmatrix} 3 & 0 & 3 \\\\ 0 & 3 & 3 \\\\ 3 & 3 & 6 \\end{pmatrix}$\n\n2. $\\operatorname{Kern}(A) = \\operatorname{span}\\{(1,1,-1)^T\\}$, $\\operatorname{Kern}(A^*A)$ ist derselbe Raum.\n\n3. $\\operatorname{Bild}(A^*A) = \\operatorname{span}\\{(1,0,1)^T, (0,1,1)^T\\}$; beide Vektoren sind orthogonal zu $(1,1,-1)^T$ und die Dimensionen passen ($2 = 3 - 1$).\n\n4. Ja, $A^*A$ ist positiv definit, denn alle Diagonaleinträge sind positiv und die Matrix ist symmetrisch.\n\n5. Da $A^*A$ positiv definit ist, ist sie invertierbar und es gibt genau eine Lösung $x = (A^*A)^{-1}A^*b$. Das Residuum hängt deshalb nicht von der Lösung ab.\n\n6. $A^TA = 1 + \\mathrm{i}^2 = 0$, also ist $\\operatorname{Kern}(A) = \\mathbb{C}$, und alle drei Kerne sind gleich.\n\n7. $B^*B + \\lambda I$ hat positive Diagonaleinträge, also ist sie positiv definit und eindeutig lösbar."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.2: Eigenschaften der Matrix A*A",
+  "student": "unvollstaendig",
+  "error_type": "unvollstaendig",
+  "intended_points": 5,
+  "solution": "1. $A^*A = \\begin{pmatrix} 3 & 0 & 3 \\\\ 0 & 3 & 3 \\\\ 3 & 3 & 6 \\end{pmatrix}$\n\n2. Da $a_3 = a_1 + a_2$ und $a_1, a_2$ linear unabhängig: $\\operatorname{Kern}(A) = \\operatorname{span}\\{(1,1,-1)^T\\}$. Die Spalten von $A^*A$ erfüllen dieselbe Beziehung, daher $\\operatorname{Kern}(A^*A) = \\operatorname{Kern}(A)$.\n\n3. $\\operatorname{Bild}(A^*A) = \\operatorname{span}\\{(1,0,1)^T, (0,1,1)^T\\}$. Skalarprodukte mit $(1,1,-1)^T$: $1 + 0 - 1 = 0$ und $0 + 1 - 1 = 0$, wegen Linearität orthogonal zum ganzen Kern. Dimension beider Räume 2, also $\\operatorname{Bild}(A^*A) = \\operatorname{Kern}(A)^\\perp$.\n\n4. Nein: nach dem Lemma nur positiv definit bei trivialem Kern. $x = (1,1,-1)^T \\neq 0$ mit $x^*A^*Ax = \\Vert Ax \\Vert^2 = 0$.\n\n5.–7. nicht bearbeitet."
+ },
+ {
+  "task_title": "Übungsaufgabe 03.2: Eigenschaften der Matrix A*A",
+  "student": "off-topic",
+  "error_type": "off-topic",
+  "intended_points": 0,
+  "solution": "Die Matrix $A^*A$ heißt auch Gram-Matrix. Sie wird im Machine Learning bei Kernel-Methoden verwendet, z. B. bei Support Vector Machines. Dort misst sie, wie ähnlich sich Datenpunkte sind. Große Datensätze machen die Berechnung allerdings teuer."
+ }
+]
