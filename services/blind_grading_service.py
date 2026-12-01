@@ -13,6 +13,7 @@ import csv
 import io
 import json
 import random
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -277,6 +278,28 @@ def _is_ollama(url: str, api_key: str = "") -> bool:
     return ":11434" in url or "ollama" in url.lower() or api_key.strip().lower() == "ollama"
 
 
+_BAD_ESCAPE = re.compile(r'\\(?!["\\/]|u[0-9a-fA-F]{4}|[nrt](?![A-Za-z]))')
+_POINTS_RE = re.compile(r'"points"\s*:\s*"?(-?\d+(?:[.,]\d+)?)')
+
+
+def _parse_grading_json(llm, text: str) -> Optional[dict]:
+    r"""JSON aus einer Modellantwort lesen, tolerant gegenüber LaTeX.
+
+    Kleine Modelle schreiben LaTeX wie \Vert oder \frac unescaped ins JSON
+    (ungültig). Erst normal parsen, dann ungültige Backslashes verdoppeln,
+    zuletzt nur die Punktzahl per Regex herauslesen."""
+    data = llm._extract_json(text)
+    if data is not None:
+        return data
+    data = llm._extract_json(_BAD_ESCAPE.sub(r"\\\\", text))
+    if data is not None:
+        return data
+    m = _POINTS_RE.search(text)
+    if m:
+        return {"points": float(m.group(1).replace(",", ".")), "feedback": text}
+    return None
+
+
 async def _grade_ollama_native(llm, item: StudyItem, cfg: dict, prompt: Optional[str]) -> dict:
     """Ollama-eigene API (/api/chat) mit think=false.
 
@@ -328,7 +351,7 @@ async def _grade_ollama_native(llm, item: StudyItem, cfg: dict, prompt: Optional
             r = await client.post(f"{base}/api/chat", json=payload)
         if r.status_code == 200 and "format" in payload:
             content = (r.json().get("message") or {}).get("content", "")
-            if llm._extract_json(content) is None:
+            if _parse_grading_json(llm, content) is None:
                 # Kleine Modelle geraten im erzwungenen JSON-Modus bei LaTeX-lastigen
                 # Antworten in Schleifen (z. B. endlose "\u223C") und liefern abgeschnittenes
                 # JSON: einmal ohne JSON-Zwang mit Wiederholungsstrafe nachfragen.
@@ -338,7 +361,7 @@ async def _grade_ollama_native(llm, item: StudyItem, cfg: dict, prompt: Optional
     if r.status_code != 200:
         return {"success": False, "error": f"Ollama HTTP {r.status_code}: {r.text[:200]}"}
     content = (r.json().get("message") or {}).get("content", "")
-    data = llm._extract_json(content)
+    data = _parse_grading_json(llm, content)
     if data is None:
         return {"success": False, "error": f"Keine JSON-Antwort: {content[:200]!r}"}
     return {"success": True, "data": data}
