@@ -267,6 +267,10 @@ def endpoint_config(ep: StudyModelEndpoint, timeout: Optional[int] = None) -> di
             "timeout": timeout or ep.timeout_s or 300, "no_think": bool(ep.no_think)}
 
 
+OLLAMA_NUM_CTX = 8192      # Kontextfenster für Ollama-Bewertungen (Prompt + Antwort)
+OLLAMA_NUM_PREDICT = 1536  # max. Länge der Antwort (Feedback + JSON), verhindert Endlosschleifen
+
+
 def _is_ollama(url: str, api_key: str = "") -> bool:
     """Ollama erkennen: Standard-Port, "ollama" in der URL oder API-Key "ollama"
     (z. B. bei einem SSH-Tunnel auf einen anderen Port)."""
@@ -302,7 +306,12 @@ async def _grade_ollama_native(llm, item: StudyItem, cfg: dict, prompt: Optional
         "stream": False,
         "think": False,
         "format": "json",
-        "options": {"temperature": llm.temperature},
+        # Ollama-Standard ist ein Kontext von 4096 Tokens. Lange Aufgaben + Musterlösungen
+        # (echte Aufgaben: bis ca. 3.700 Tokens Prompt) passen dann nicht mehr und Ollama
+        # schneidet den Anfang (die Anweisungen) ab → das Modell schreibt endlos → Timeout.
+        # num_predict begrenzt zusätzlich die Antwortlänge, damit nichts endlos läuft.
+        "options": {"temperature": llm.temperature, "num_ctx": OLLAMA_NUM_CTX,
+                    "num_predict": OLLAMA_NUM_PREDICT},
     }
     async with httpx.AsyncClient(timeout=cfg.get("timeout") or 300, trust_env=False) as client:
         r = await client.post(f"{base}/api/chat", json=payload)
