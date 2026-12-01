@@ -326,6 +326,15 @@ async def _grade_ollama_native(llm, item: StudyItem, cfg: dict, prompt: Optional
             payload.pop("format", None)
             payload["options"] = {**payload["options"], "repeat_penalty": 1.15}
             r = await client.post(f"{base}/api/chat", json=payload)
+        if r.status_code == 200 and "format" in payload:
+            content = (r.json().get("message") or {}).get("content", "")
+            if llm._extract_json(content) is None:
+                # Kleine Modelle geraten im erzwungenen JSON-Modus bei LaTeX-lastigen
+                # Antworten in Schleifen (z. B. endlose "\u223C") und liefern abgeschnittenes
+                # JSON: einmal ohne JSON-Zwang mit Wiederholungsstrafe nachfragen.
+                payload.pop("format", None)
+                payload["options"] = {**payload["options"], "repeat_penalty": 1.15}
+                r = await client.post(f"{base}/api/chat", json=payload)
     if r.status_code != 200:
         return {"success": False, "error": f"Ollama HTTP {r.status_code}: {r.text[:200]}"}
     content = (r.json().get("message") or {}).get("content", "")
