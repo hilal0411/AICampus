@@ -1858,7 +1858,9 @@ class StudyRating(SQLModel, table=True):
     rater_id: int = Field(foreign_key="users.id", index=True)
     points: float = Field(ge=0)
     comment: str = Field(default="")
-    seconds_spent: Optional[float] = Field(default=None)  # Bearbeitungszeit im Browser
+    seconds_spent: Optional[float] = Field(default=None)  # Bearbeitungszeit im Browser (Rohzeit inkl. Pausen)
+    active_seconds: Optional[float] = Field(default=None)  # aktive Zeit: ohne Pausen, Tab im Hintergrund, Inaktivität
+    pauses: Optional[int] = Field(default=None)            # Anzahl Pausen (manuell + automatisch)
     created_at: datetime = Field(default_factory=datetime.now)
     updated_at: datetime = Field(default_factory=datetime.now)
 

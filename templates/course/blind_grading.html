@@ -152,6 +152,23 @@
 
   <!-- Aktuelle Antwort -->
   <div id="item-view" class="hidden space-y-4">
+    <!-- Timer: misst die Bearbeitungszeit pro Antwort (Rohzeit + aktive Zeit ohne Pausen) -->
+    <div id="timer-bar" class="sticky top-0 z-10 flex items-center justify-between gap-3 flex-wrap bg-white/95 backdrop-blur rounded-xl shadow-sm border border-gray-200 px-4 py-2">
+      <div class="flex items-center gap-2 text-sm text-gray-700">
+        <span aria-hidden="true">⏱</span>
+        <span id="timer-display" class="font-mono tabular-nums text-base">0:00</span>
+        <span id="timer-state" class="text-xs text-gray-500">läuft</span>
+      </div>
+      <button type="button" id="timer-toggle"
+              class="px-3 py-1.5 rounded-lg border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50">
+        ⏸ Pause
+      </button>
+    </div>
+    <div id="paused-note" class="hidden bg-amber-50 border border-amber-200 text-amber-800 rounded-xl px-4 py-3 text-sm">
+      <span id="paused-reason">Pausiert.</span> Die Antwort ist ausgeblendet, damit die gemessene Zeit stimmt.
+      <button type="button" id="timer-resume" class="ml-2 underline font-medium">▶ Weiter bewerten</button>
+    </div>
+    <div id="item-content" class="space-y-4">
     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
       <div class="flex items-baseline justify-between gap-3 mb-3">
         <h3 class="font-semibold text-gray-800">Aufgabe: <span id="task-title"></span></h3>
@@ -196,6 +213,7 @@
         </button>
       </div>
     </form>
+    </div><!-- /item-content -->
   </div>
 
   <!-- Eigene Bewertungen -->
@@ -211,9 +229,76 @@
 (function () {
   const api = `/api/blind/courses/${courseId}`;
   let current = null;
-  let shownAt = Date.now();
-
   const $ = (id) => document.getElementById(id);
+
+  // ── Timer ────────────────────────────────────────────────────────
+  // Rohzeit = von Anzeige bis Speichern (alles). Aktive Zeit = ohne Pausen:
+  // manuell (Knopf), Tab im Hintergrund, oder >10 min keine Eingabe.
+  // Beides wird gespeichert; Ausreißer werden erst in der Auswertung entfernt.
+  const IDLE_MS = 10 * 60 * 1000;
+  const timer = { shownAt: Date.now(), activeMs: 0, runStart: null, pauses: 0, manual: false, reason: null };
+  let lastActivity = Date.now();
+
+  function fmtClock(ms) {
+    const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(r).padStart(2, "0")}`;
+  }
+  function activeNow() {
+    return timer.activeMs + (timer.runStart !== null ? Date.now() - timer.runStart : 0);
+  }
+  function renderTimer() {
+    $("timer-display").textContent = fmtClock(activeNow());
+    const running = timer.runStart !== null;
+    $("timer-state").textContent = running ? "läuft" : "pausiert";
+    $("timer-toggle").textContent = running ? "⏸ Pause" : "▶ Weiter";
+    $("paused-note").classList.toggle("hidden", running || !current);
+    $("item-content").classList.toggle("hidden", !running);
+  }
+  function timerReset() {
+    Object.assign(timer, { shownAt: Date.now(), activeMs: 0, runStart: null, pauses: 0, manual: false, reason: null });
+    lastActivity = Date.now();
+    if (!document.hidden) timer.runStart = Date.now();
+    else { timer.reason = "Tab im Hintergrund"; $("paused-reason").textContent = "Pausiert (Tab im Hintergrund)."; }
+    renderTimer();
+  }
+  function timerPause(reason, until) {
+    if (timer.runStart === null) return;
+    const end = Math.max(timer.runStart, until || Date.now());
+    timer.activeMs += end - timer.runStart;
+    timer.runStart = null;
+    timer.pauses += 1;
+    timer.reason = reason;
+    $("paused-reason").textContent = `Pausiert (${reason}).`;
+    renderTimer();
+  }
+  function timerResume() {
+    if (timer.runStart !== null || !current) return;
+    timer.runStart = Date.now();
+    timer.manual = false;
+    timer.reason = null;
+    lastActivity = Date.now();
+    renderTimer();
+  }
+  $("timer-toggle").addEventListener("click", () => {
+    if (timer.runStart !== null) { timer.manual = true; timerPause("von dir angehalten"); }
+    else timerResume();
+  });
+  $("timer-resume").addEventListener("click", timerResume);
+  document.addEventListener("visibilitychange", () => {
+    if (!current) return;
+    if (document.hidden) timerPause("Tab im Hintergrund");
+    else if (!timer.manual && timer.reason === "Tab im Hintergrund") timerResume();
+  });
+  ["mousemove", "keydown", "scroll", "click", "touchstart"].forEach((ev) =>
+    window.addEventListener(ev, () => { lastActivity = Date.now(); }, { passive: true }));
+  setInterval(() => {
+    if (!current) return;
+    if (timer.runStart !== null && Date.now() - lastActivity > IDLE_MS) {
+      timerPause("über 10 Minuten keine Eingabe", lastActivity);  // Leerlauf zählt nicht als aktive Zeit
+    }
+    renderTimer();
+  }, 1000);
+
 
   function setProgress(p) {
     $("progress-text").textContent = `${p.done} von ${p.total} bewertet`;
@@ -257,7 +342,7 @@
     await md(current.task_description, $("task-description"));
     await md(current.model_solution, $("model-solution"));
     await md(current.answer, $("answer"));
-    shownAt = Date.now();
+    timerReset();
     window.scrollTo({ top: 0, behavior: "instant" });
     $("points").focus();
   }
@@ -273,7 +358,9 @@
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ points, comment: $("comment").value,
-                             seconds_spent: (Date.now() - shownAt) / 1000 }),
+                             seconds_spent: (Date.now() - timer.shownAt) / 1000,
+                             active_seconds: activeNow() / 1000,
+                             pauses: timer.pauses }),
     });
     const data = await res.json();
     if (!res.ok) { showToast(data.detail || "Fehler beim Speichern.", "error"); return; }

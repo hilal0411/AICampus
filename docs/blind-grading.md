@@ -143,7 +143,21 @@ Eine Zeile pro Bewertung:
 
 `item_id, task_key, max_points, intended_points, error_type, source,
 rater_type (human|model), rater (T1, T2, … bzw. Modellname), run,
-prompt_version, points, seconds_spent, comment`
+prompt_version, points, seconds_spent, active_seconds, pauses, comment`
+
+### Zeitmessung (Tutor:innen)
+
+Über jeder Antwort läuft ein Timer mit **⏸ Pause / ▶ Weiter**. Gespeichert werden pro Bewertung:
+
+- `seconds_spent` – **Rohzeit** von der Anzeige bis zum Speichern, inkl. aller Pausen,
+- `active_seconds` – **aktive Zeit** ohne Pausen. Automatisch pausiert wird, wenn der Tab im
+  Hintergrund ist oder über 10 Minuten keine Eingabe (Maus, Tastatur, Scrollen) kam; die
+  Leerlaufzeit zählt dann nicht mit,
+- `pauses` – Anzahl der Pausen (manuell und automatisch).
+
+Während einer Pause ist die Antwort ausgeblendet, damit nicht ohne laufende Uhr weiterbewertet wird.
+Wird eine Bewertung später nachbearbeitet, werden die Zeiten addiert. Ausreißer (z. B. lange
+Pausen) bitte erst in der Auswertung entfernen – die Rohdaten bleiben vollständig.
 
 Tutor:innen sind pseudonymisiert (`T1`, `T2`, …). Damit lassen sich z. B.
 berechnen: Streuung je Antwort zwischen Tutor:innen, Abweichung jedes Modells

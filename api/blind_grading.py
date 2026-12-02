@@ -128,8 +128,15 @@ async def save_rating(
     if not (0 <= points <= item.max_points):
         raise HTTPException(400, f"Punkte müssen zwischen 0 und {item.max_points:g} liegen.")
     comment = str(body.get("comment") or "").strip()
-    seconds = body.get("seconds_spent")
-    seconds = float(seconds) if isinstance(seconds, (int, float)) and seconds >= 0 else None
+    def _nonneg(key: str) -> Optional[float]:
+        v = body.get(key)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e7 else None
+    seconds = _nonneg("seconds_spent")
+    active = _nonneg("active_seconds")
+    if seconds is not None and active is not None:
+        active = min(active, seconds)
+    pauses = body.get("pauses")
+    pauses = int(pauses) if isinstance(pauses, int) and not isinstance(pauses, bool) and 0 <= pauses < 100000 else None
 
     rating = session.exec(
         select(StudyRating).where(StudyRating.item_id == item_id).where(StudyRating.rater_id == user.id)
@@ -138,9 +145,13 @@ async def save_rating(
         rating.points, rating.comment, rating.updated_at = points, comment, datetime.now()
         if seconds is not None:
             rating.seconds_spent = (rating.seconds_spent or 0) + seconds
+        if active is not None:
+            rating.active_seconds = (rating.active_seconds or 0) + active
+        if pauses is not None:
+            rating.pauses = (rating.pauses or 0) + pauses
     else:
         rating = StudyRating(item_id=item_id, rater_id=user.id, points=points,  # type: ignore[arg-type]
-                             comment=comment, seconds_spent=seconds)
+                             comment=comment, seconds_spent=seconds, active_seconds=active, pauses=pauses)
     session.add(rating)
     session.commit()
     return {"ok": True}

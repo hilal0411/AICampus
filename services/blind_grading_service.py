@@ -202,7 +202,8 @@ def export_csv(session: Session, course_id: int) -> str:
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["item_id", "task_key", "max_points", "intended_points", "error_type", "source",
-                "rater_type", "rater", "run", "prompt_version", "points", "seconds_spent", "comment"])
+                "rater_type", "rater", "run", "prompt_version", "points", "seconds_spent", "active_seconds",
+                "pauses", "comment"])
     if not items:
         return out.getvalue()
     # Tutor:innen pseudonymisiert (T1, T2, …) — Klarnamen gehören nicht in die Auswertung
@@ -213,11 +214,12 @@ def export_csv(session: Session, course_id: int) -> str:
     for r in ratings:
         it = items[r.item_id]
         w.writerow([it.id, it.task_key, it.max_points, it.intended_points, it.error_type, it.source,
-                    "human", pseudo[r.rater_id], 1, "", r.points, r.seconds_spent, r.comment])
+                    "human", pseudo[r.rater_id], 1, "", r.points, r.seconds_spent, r.active_seconds,
+                    r.pauses, r.comment])
     for m in session.exec(select(StudyModelRating).where(StudyModelRating.item_id.in_(items.keys()))).all():  # type: ignore[attr-defined]
         it = items[m.item_id]
         w.writerow([it.id, it.task_key, it.max_points, it.intended_points, it.error_type, it.source,
-                    "model", m.model, m.run, m.prompt_version, m.points, "", m.comment])
+                    "model", m.model, m.run, m.prompt_version, m.points, "", "", "", m.comment])
     return out.getvalue()
 
 

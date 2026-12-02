@@ -158,6 +158,10 @@ def migrate_schema():
             "quote_off": "INTEGER",  # Startoffset der Quote innerhalb von quote_ctx
             "is_anonymous": "BOOLEAN DEFAULT 0",  # Name ausgeblendet (außer für Autor)
         },
+        "study_ratings": {
+            "active_seconds": "FLOAT",  # Blind-Studie: aktive Bearbeitungszeit ohne Pausen
+            "pauses": "INTEGER",        # Blind-Studie: Anzahl Pausen
+        },
         "study_model_endpoints": {
             "timeout_s": "INTEGER DEFAULT 300",  # Blind-Grading-Studie: Timeout pro Aufruf
             "no_think": "BOOLEAN DEFAULT 0",     # Denkmodus aus (Qwen3: /no_think)
